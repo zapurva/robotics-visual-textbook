@@ -1,0 +1,63 @@
+name: Android CI & APK Build
+
+on:
+  push:
+    branches: [ main, "feat/**" ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run pure-Kotlin math unit tests
+        run: |
+          chmod +x gradlew
+          ./gradlew :core-math:test
+
+      - name: Build Debug APK
+        run: ./gradlew :app:assembleDebug
+
+      - name: Prepare APK filename
+        run: cp app/build/outputs/apk/debug/app-debug.apk robotics-visual-textbook-debug.apk
+
+      - name: Upload Debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: robotics-visual-textbook-debug-apk
+          path: robotics-visual-textbook-debug.apk
+          retention-days: 30
+
+      - name: Publish rolling pre-release APK (main / manual trigger)
+        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="latest-debug"
+          NOTES="Automated debug build from commit ${{ github.sha }} (branch: ${GITHUB_REF_NAME}). Download \`robotics-visual-textbook-debug.apk\` directly on your Android phone and tap to install."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --notes "$NOTES"
+            gh release upload "$TAG" robotics-visual-textbook-debug.apk --clobber
+          else
+            gh release create "$TAG" robotics-visual-textbook-debug.apk \
+              --title "Latest Debug APK" \
+              --notes "$NOTES" \
+              --prerelease
+          fi

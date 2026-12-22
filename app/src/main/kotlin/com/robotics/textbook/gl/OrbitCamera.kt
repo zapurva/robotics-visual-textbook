@@ -1,0 +1,63 @@
+package com.robotics.textbook.gl
+
+import android.opengl.Matrix
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+
+/**
+ * Right-handed Z-up spherical orbit camera for inspecting 3D robotics frames and vectors.
+ */
+class OrbitCamera(
+    var azimuthRad: Float = (-55.0 * PI / 180.0).toFloat(),
+    var elevationRad: Float = (28.0 * PI / 180.0).toFloat(),
+    var distance: Float = 4.2f
+) {
+    private val viewMatrix = FloatArray(16)
+    private val projMatrix = FloatArray(16)
+    private val vpMatrix = FloatArray(16)
+
+    @Synchronized
+    fun orbit(deltaX: Float, deltaY: Float) {
+        azimuthRad -= deltaX * 0.008f
+        elevationRad = (elevationRad + deltaY * 0.008f).coerceIn(-MAX_ELEV, MAX_ELEV)
+    }
+
+    @Synchronized
+    fun zoom(zoomFactor: Float) {
+        if (zoomFactor > 0.01f) {
+            distance = (distance / zoomFactor).coerceIn(MIN_DIST, MAX_DIST)
+        }
+    }
+
+    @Synchronized
+    fun reset() {
+        azimuthRad = (-55.0 * PI / 180.0).toFloat()
+        elevationRad = (28.0 * PI / 180.0).toFloat()
+        distance = 4.2f
+    }
+
+    @Synchronized
+    fun computeViewProjection(aspectRatio: Float): FloatArray {
+        val cosE = cos(elevationRad)
+        val eyeX = distance * cosE * cos(azimuthRad)
+        val eyeY = distance * cosE * sin(azimuthRad)
+        val eyeZ = distance * sin(elevationRad)
+
+        Matrix.setLookAtM(
+            viewMatrix, 0,
+            eyeX, eyeY, eyeZ,
+            0f, 0f, 0f,
+            0f, 0f, 1f
+        )
+        Matrix.perspectiveM(projMatrix, 0, 45f, aspectRatio.coerceAtLeast(0.1f), 0.1f, 50f)
+        Matrix.multiplyMM(vpMatrix, 0, projMatrix, 0, viewMatrix, 0)
+        return vpMatrix.copyOf()
+    }
+
+    companion object {
+        private const val MAX_ELEV = 1.48f // ~85 deg
+        private const val MIN_DIST = 1.8f
+        private const val MAX_DIST = 12.0f
+    }
+}
