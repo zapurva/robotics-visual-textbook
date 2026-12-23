@@ -62,7 +62,7 @@ private val TRACK_1_CHAPTERS = listOf(
         title = "Rotations & the SO(3) Manifold",
         subtitle = "Euler gimbal lock vs exponential map integration & Lie algebra ball.",
         concepts = "SO(3) • exp / log • Rodrigues • Non-commutativity",
-        available = false
+        available = true
     ),
     ChapterEntry(
         number = 3,

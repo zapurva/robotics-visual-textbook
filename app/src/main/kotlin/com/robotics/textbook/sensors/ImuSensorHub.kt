@@ -17,7 +17,11 @@ import kotlinx.coroutines.flow.asStateFlow
  * Streams hardware Accelerometer, Gyroscope, Magnetometer, and Rotation Vector sensors.
  * High-rate events update internal buffers immediately while UI snapshots emit at ~50 Hz.
  */
-class ImuSensorHub(context: Context) : SensorEventListener {
+class ImuSensorHub(
+    context: Context,
+    private val samplingDelay: Int = SensorManager.SENSOR_DELAY_GAME,
+    private val onGyroSample: ((timestampNs: Long, omega: Vec3) -> Unit)? = null
+) : SensorEventListener {
 
     private val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
 
@@ -54,22 +58,22 @@ class ImuSensorHub(context: Context) : SensorEventListener {
     fun start() {
         val registered = mutableListOf<String>()
         accelSensor?.let {
-            sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
+            sensorManager.registerListener(this, it, samplingDelay)
             registered.add("Accel")
         }
         gyroSensor?.let {
-            sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
+            sensorManager.registerListener(this, it, samplingDelay)
             registered.add("Gyro")
         }
         magSensor?.let {
-            sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
+            sensorManager.registerListener(this, it, samplingDelay)
             registered.add("Mag")
         }
         rotSensor?.let {
-            sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
+            sensorManager.registerListener(this, it, samplingDelay)
             registered.add("RotVec")
         }
-        CrashStore.logInfo("Sensors", "Started listeners: ${registered.joinToString(", ")}")
+        CrashStore.logInfo("Sensors", "Started listeners (delay=$samplingDelay): ${registered.joinToString(", ")}")
     }
 
     fun stop() {
@@ -95,6 +99,7 @@ class ImuSensorHub(context: Context) : SensorEventListener {
                 gyroBuf.add(v)
                 gyroHz = smoothHz(gyroHz, lastGyroNs, ts)
                 lastGyroNs = ts
+                onGyroSample?.invoke(ts, v)
             }
             Sensor.TYPE_MAGNETIC_FIELD -> {
                 val v = Vec3(event.values[0].toDouble(), event.values[1].toDouble(), event.values[2].toDouble())
