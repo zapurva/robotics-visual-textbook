@@ -1,0 +1,73 @@
+package com.robotics.textbook.math
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.math.PI
+
+class SO3Test {
+
+    @Test
+    fun expProducesProperOrthogonalMatrix() {
+        val phi = Vec3(0.4, -0.7, 1.1)
+        val r = SO3.exp(phi)
+        val eye = r.matrix.transpose() * r.matrix
+        assertEquals(0.0, (eye - Mat3.IDENTITY).frobeniusNormSq(), 1e-12)
+        assertEquals(1.0, r.matrix.det(), 1e-12)
+    }
+
+    @Test
+    fun expLogRoundTripGeneralSmallAndPiAngles() {
+        val vectors = listOf(
+            Vec3.ZERO,
+            Vec3(1e-9, -2e-9, 3e-9),
+            Vec3(0.3, -0.5, 0.9),
+            Vec3(PI, 0.0, 0.0),
+            Vec3(0.0, PI, 0.0),
+            Vec3(0.0, 0.0, PI),
+            Vec3(1.0, 1.0, 1.0).normalized() * (PI - 1e-6)
+        )
+        for (phi in vectors) {
+            val r = SO3.exp(phi)
+            val recovered = r.log()
+            val rRecovered = SO3.exp(recovered)
+            assertTrue(
+                "Round-trip failed for $phi -> $recovered",
+                (r.matrix - rRecovered.matrix).frobeniusNormSq() < 1e-10
+            )
+        }
+    }
+
+    @Test
+    fun boxplusAndBoxminusAreInverses() {
+        val r1 = SO3.exp(Vec3(0.2, 0.5, -0.3))
+        val delta = Vec3(-0.1, 0.25, 0.08)
+        val r2 = r1 boxplus delta
+        val diff = r2 boxminus r1
+        assertEquals(0.0, (diff - delta).norm(), 1e-12)
+    }
+
+    @Test
+    fun rightJacobianMatchesFiniteDifference() {
+        val phi = Vec3(0.4, -0.3, 0.8)
+        val delta = Vec3(1e-6, -2e-6, 1.5e-6)
+        val lhs = SO3.exp(phi + delta)
+        val rhs = SO3.exp(phi) * SO3.exp(SO3.rightJacobian(phi) * delta)
+        assertEquals(0.0, (lhs.matrix - rhs.matrix).frobeniusNormSq(), 1e-11)
+
+        val prod = SO3.rightJacobian(phi) * SO3.rightJacobianInv(phi)
+        assertEquals(0.0, (prod - Mat3.IDENTITY).frobeniusNormSq(), 1e-12)
+    }
+
+    @Test
+    fun eulerZYXRoundTrip() {
+        val roll = 0.35
+        val pitch = -0.52
+        val yaw = 1.12
+        val r = SO3.fromEulerZYX(roll, pitch, yaw)
+        val euler = r.toEulerZYX()
+        assertEquals(roll, euler.roll, 1e-12)
+        assertEquals(pitch, euler.pitch, 1e-12)
+        assertEquals(yaw, euler.yaw, 1e-12)
+    }
+}

@@ -1,0 +1,6 @@
+<resources>
+    <style name="Theme.RoboticsVisualTextbook" parent="android:Theme.Material.NoActionBar">
+        <item name="android:statusBarColor">#FF0B101B</item>
+        <item name="android:navigationBarColor">#FF0B101B</item>
+    </style>
+</resources>
