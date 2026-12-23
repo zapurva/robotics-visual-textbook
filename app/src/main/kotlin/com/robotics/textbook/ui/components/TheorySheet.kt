@@ -1,28 +1,26 @@
 package com.robotics.textbook.ui.components
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.robotics.textbook.ui.theme.LabColors
 
+/**
+ * Structured theory section for interactive chapters.
+ * - [equation] is pure LaTeX (rendered as a centered display equation box).
+ * - [body] supports inline LaTeX delimited by `\(...\)` (ideal inside Kotlin raw strings) and bullet lines starting with `• `.
+ */
 data class TheorySection(
     val heading: String,
     val equation: String? = null,
@@ -30,7 +28,8 @@ data class TheorySection(
 )
 
 /**
- * Reusable interactive textbook theory drawer presented as a Material 3 ModalBottomSheet.
+ * Reusable interactive textbook theory drawer rendering all display and inline math
+ * via 100% offline bundled KaTeX.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -40,6 +39,8 @@ fun TheorySheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val htmlBody = remember(title, sections) { buildTheoryHtml(title, sections) }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -50,46 +51,38 @@ fun TheorySheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .padding(horizontal = 18.dp, vertical = 4.dp)
         ) {
-            Text(
-                text = title,
-                color = LabColors.Accent,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold
-            )
+            LatexDocumentView(htmlBody = htmlBody)
+            Spacer(modifier = Modifier.height(24.dp))
+        }
+    }
+}
 
-            sections.forEach { sec ->
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = sec.heading,
-                        color = LabColors.TextPrimary,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    if (sec.equation != null) {
-                        Text(
-                            text = sec.equation,
-                            color = LabColors.Accel,
-                            fontSize = 13.sp,
-                            fontFamily = FontFamily.Monospace,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(LabColors.Background, RoundedCornerShape(8.dp))
-                                .border(1.dp, LabColors.Border, RoundedCornerShape(8.dp))
-                                .padding(horizontal = 12.dp, vertical = 8.dp)
-                        )
-                    }
-                    Text(
-                        text = sec.body,
-                        color = LabColors.TextSecondary,
-                        fontSize = 13.5.sp,
-                        lineHeight = 20.sp
-                    )
+private fun buildTheoryHtml(title: String, sections: List<TheorySection>): String = buildString {
+    append("<h2>").append(escapeHtml(title)).append("</h2>")
+    for (sec in sections) {
+        append("<h3>").append(escapeHtml(sec.heading)).append("</h3>")
+        if (!sec.equation.isNullOrBlank()) {
+            append("<div class=\"eq-box\">\\[")
+            append(escapeHtml(sec.equation))
+            append("\\]</div>")
+        }
+        val lines = sec.body.split("\n")
+        val bulletLines = lines.filter { it.trimStart().startsWith("•") }
+        if (bulletLines.size == lines.size && bulletLines.isNotEmpty()) {
+            append("<ul>")
+            for (line in lines) {
+                val cleaned = line.trimStart().removePrefix("•").trimStart()
+                append("<li>").append(escapeHtml(cleaned)).append("</li>")
+            }
+            append("</ul>")
+        } else {
+            for (line in lines) {
+                if (line.isNotBlank()) {
+                    append("<p>").append(escapeHtml(line)).append("</p>")
                 }
             }
-            Spacer(modifier = Modifier.height(28.dp))
         }
     }
 }

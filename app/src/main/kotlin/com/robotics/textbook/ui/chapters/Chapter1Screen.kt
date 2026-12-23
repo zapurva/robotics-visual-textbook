@@ -19,7 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -55,6 +55,7 @@ import com.robotics.textbook.gl.Viewport3D
 import com.robotics.textbook.math.SO3
 import com.robotics.textbook.math.Vec3
 import com.robotics.textbook.sensors.ImuSensorHub
+import com.robotics.textbook.ui.components.LatexFormulaCard
 import com.robotics.textbook.ui.components.SignalPlot
 import com.robotics.textbook.ui.components.TheorySection
 import com.robotics.textbook.ui.components.TheorySheet
@@ -66,28 +67,28 @@ private enum class PlotChannel { ACCEL, GYRO, MAG }
 private val CHAPTER_1_THEORY = listOf(
     TheorySection(
         heading = "1. Android Body Frame vs. World (ENU) Frame",
-        body = "With the phone held upright facing you, the hardware sensor body frame {B} is right-handed: +X points right (red), +Y points up along the screen (green), and +Z points straight out of the screen (blue). The World frame {W} follows ENU (East-North-Up), where gravity points along −Z."
+        body = """With the phone held upright facing you, the hardware sensor body frame \(\{B\}\) is right-handed: \(+X\) points right (red), \(+Y\) points up along the screen (green), and \(+Z\) points straight out of the screen (blue). The World frame \(\{W\}\) follows ENU (East–North–Up), where gravity points along \(-Z\)."""
     ),
     TheorySection(
         heading = "2. Specific Force & the Equivalence Principle",
-        equation = "f_B = R_WBᵀ (a_W − g_W)   where g_W = [0, 0, −9.81]ᵀ",
-        body = "A MEMS accelerometer does not measure gravity directly — it measures specific force (proper acceleration). When the phone rests flat on a table (a_W = 0), the table pushes upward against gravity, so the accelerometer reads f_B = [0, 0, +9.81]ᵀ m/s² along +Z! Toggle between Body Frame and World Frame while tilting the phone to see f_B sweep across the unit sphere while R_WB·f_B stays locked upward."
+        equation = """\mathbf{f}_B = R_{WB}^\top \left(\mathbf{a}_W - \mathbf{g}_W\right), \qquad \mathbf{g}_W = \begin{bmatrix} 0 \\ 0 \\ -9.81 \end{bmatrix}\text{ m/s}^2""",
+        body = """A MEMS accelerometer measures specific force (proper acceleration), not gravity directly. When the phone rests flat on a table (\(\mathbf{a}_W = \mathbf{0}\)), the table exerts an upward normal force so the sensor reads \(\mathbf{f}_B = [0,\, 0,\, +9.81]^\top\text{ m/s}^2\) along \(+Z\). Toggle between Body Frame and World Frame while tilting the phone to see \(\mathbf{f}_B\) sweep across the unit sphere \(S^2\) while \(R_{WB}\mathbf{f}_B\) stays locked upward."""
     ),
     TheorySection(
         heading = "3. Angular Velocity in the Lie Algebra so(3)",
-        equation = "Ṙ = R · [ω_B]_×    with ω_B ∈ ℝ³",
-        body = "The gyroscope measures instantaneous angular velocity ω_B expressed in the body frame (rad/s). By the right-hand rule, twisting the phone counter-clockwise on a table produces a positive +Z cyan arrow. In Chapter 2 we will integrate ω_B on SO(3) using the exponential map."
+        equation = """\dot{R}_{WB} = R_{WB}\,[\boldsymbol{\omega}_B]_\times, \qquad [\boldsymbol{\omega}]_\times = \begin{bmatrix} 0 & -\omega_z & \omega_y \\ \omega_z & 0 & -\omega_x \\ -\omega_y & \omega_x & 0 \end{bmatrix} \in \mathfrak{so}(3)""",
+        body = """The gyroscope measures instantaneous angular velocity \(\boldsymbol{\omega}_B \in \mathbb{R}^3\) expressed in the body frame (rad/s). By the right-hand rule, twisting the phone counter-clockwise on a table produces a positive \(+Z\) cyan arrow. In Chapter 2 we integrate \(\boldsymbol{\omega}_B\) directly on the manifold \(SO(3)\) via the exponential map \(\exp([\boldsymbol{\omega}_B]_\times \Delta t)\)."""
     ),
     TheorySection(
         heading = "4. Geomagnetic Field & Dip Angle",
-        equation = "B_B = R_WBᵀ · B_W + b_hard + distortion",
-        body = "Earth's magnetic field (~30–60 μT) does not lie flat along the horizon — it dips downward/upward depending on latitude (magnetic inclination). Bring the phone near a laptop or magnet and watch the purple arrow bend and grow well outside the unit sphere."
+        equation = """\mathbf{B}_B = R_{WB}^\top \mathbf{B}_W + \mathbf{b}_{\text{hard}} + \mathbf{S}_{\text{soft}}\,\mathbf{B}_{\text{local}}""",
+        body = """Earth's magnetic field (\(\approx 30\text{–}60\,\mu\text{T}\)) does not lie flat along the horizon — it dips downward or upward depending on latitude (magnetic inclination). Bring the phone near a laptop or magnet to watch the purple vector bend and stretch well outside the unit sphere."""
     ),
     TheorySection(
         heading = "Try These Experiments Now",
-        body = "• Experiment A (Tilt): In Body Frame mode, tilt the phone slowly; watch the amber arrow stay on the unit sphere (‖f‖ ≈ 9.81 m/s²).\n" +
-            "• Experiment B (Equivalence): Slide the phone briskly across a flat table — the amber arrow tilts away from +Z even though the phone stayed level! Hit Pause mid-motion and orbit the 3D view.\n" +
-            "• Experiment C (World Frame): Switch to World Frame and rotate the phone in your hand — watch the phone model track your hand while the amber specific-force arrow stays pointing straight up."
+        body = """• Experiment A (Tilt): In Body Frame mode, tilt the phone slowly; watch the amber specific-force arrow stay on the unit sphere (\(\|\mathbf{f}_B\| \approx 9.81\text{ m/s}^2\)).
+• Experiment B (Equivalence): Slide the phone briskly across a flat table — \(\mathbf{f}_B\) tilts away from \(+Z\) even though the phone stayed level! Tap Pause mid-motion and orbit the 3D view.
+• Experiment C (World Frame): Switch to World Frame and rotate the phone in your hand — the phone model mirrors your hand while \(R_{WB}\mathbf{f}_B\) stays pointing straight up."""
     )
 )
 
@@ -172,7 +173,7 @@ fun Chapter1Screen(onBack: () -> Unit) {
                         Icon(Icons.Default.Refresh, contentDescription = "Reset Camera")
                     }
                     IconButton(onClick = { showTheory = true }) {
-                        Icon(Icons.Default.MenuBook, contentDescription = "Theory Notes", tint = LabColors.Accent)
+                        Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = "Theory Notes", tint = LabColors.Accent)
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -280,6 +281,13 @@ fun Chapter1Screen(onBack: () -> Unit) {
                     PlotChannel.MAG -> PlotDisplay(snapshot.mag, snapshot.magHz, snapshot.magHistory, 80f, "μT")
                 }
 
+                val (activeLatex, activeHex) = when (selectedPlot) {
+                    PlotChannel.ACCEL -> """\mathbf{f}_B = R_{WB}^\top(\mathbf{a}_W - \mathbf{g}_W)""" to "#FBBF24"
+                    PlotChannel.GYRO -> """\dot{R}_{WB} = R_{WB}\,[\boldsymbol{\omega}_B]_\times, \quad \boldsymbol{\omega}_B \in \mathbb{R}^3""" to "#22D3EE"
+                    PlotChannel.MAG -> """\mathbf{B}_B = R_{WB}^\top \mathbf{B}_W + \mathbf{b}_{\text{hard}}""" to "#C084FC"
+                }
+
+                LatexFormulaCard(latex = activeLatex, accentHex = activeHex)
                 VectorReadoutRow(vec = vec, hz = hz, unit = unit)
                 SignalPlot(samples = history, yLimit = yLim, unit = unit)
             }
