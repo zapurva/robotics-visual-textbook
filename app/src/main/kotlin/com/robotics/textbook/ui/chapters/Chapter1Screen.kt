@@ -19,7 +19,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -57,40 +56,16 @@ import com.robotics.textbook.math.Vec3
 import com.robotics.textbook.sensors.ImuSensorHub
 import com.robotics.textbook.ui.components.LatexFormulaCard
 import com.robotics.textbook.ui.components.SignalPlot
-import com.robotics.textbook.ui.components.TheorySection
-import com.robotics.textbook.ui.components.TheorySheet
+import com.robotics.textbook.ui.components.TextbookReaderView
 import com.robotics.textbook.ui.theme.LabColors
+
+private enum class Chapter1Tab(val label: String) {
+    READ("Read"),
+    LAB("3D Sensor Lab")
+}
 
 private enum class FrameMode { BODY, WORLD }
 private enum class PlotChannel { ACCEL, GYRO, MAG }
-
-private val CHAPTER_1_THEORY = listOf(
-    TheorySection(
-        heading = "1. Android Body Frame vs. World (ENU) Frame",
-        body = """With the phone held upright facing you, the hardware sensor body frame \(\{B\}\) is right-handed: \(+X\) points right (red), \(+Y\) points up along the screen (green), and \(+Z\) points straight out of the screen (blue). The World frame \(\{W\}\) follows ENU (East–North–Up), where gravity points along \(-Z\)."""
-    ),
-    TheorySection(
-        heading = "2. Specific Force & the Equivalence Principle",
-        equation = """\mathbf{f}_B = R_{WB}^\top \left(\mathbf{a}_W - \mathbf{g}_W\right), \qquad \mathbf{g}_W = \begin{bmatrix} 0 \\ 0 \\ -9.81 \end{bmatrix}\text{ m/s}^2""",
-        body = """A MEMS accelerometer measures specific force (proper acceleration), not gravity directly. When the phone rests flat on a table (\(\mathbf{a}_W = \mathbf{0}\)), the table exerts an upward normal force so the sensor reads \(\mathbf{f}_B = [0,\, 0,\, +9.81]^\top\text{ m/s}^2\) along \(+Z\). Toggle between Body Frame and World Frame while tilting the phone to see \(\mathbf{f}_B\) sweep across the unit sphere \(S^2\) while \(R_{WB}\mathbf{f}_B\) stays locked upward."""
-    ),
-    TheorySection(
-        heading = "3. Angular Velocity in the Lie Algebra so(3)",
-        equation = """\dot{R}_{WB} = R_{WB}\,[\boldsymbol{\omega}_B]_\times, \qquad [\boldsymbol{\omega}]_\times = \begin{bmatrix} 0 & -\omega_z & \omega_y \\ \omega_z & 0 & -\omega_x \\ -\omega_y & \omega_x & 0 \end{bmatrix} \in \mathfrak{so}(3)""",
-        body = """The gyroscope measures instantaneous angular velocity \(\boldsymbol{\omega}_B \in \mathbb{R}^3\) expressed in the body frame (rad/s). By the right-hand rule, twisting the phone counter-clockwise on a table produces a positive \(+Z\) cyan arrow. In Chapter 2 we integrate \(\boldsymbol{\omega}_B\) directly on the manifold \(SO(3)\) via the exponential map \(\exp([\boldsymbol{\omega}_B]_\times \Delta t)\)."""
-    ),
-    TheorySection(
-        heading = "4. Geomagnetic Field & Dip Angle",
-        equation = """\mathbf{B}_B = R_{WB}^\top \mathbf{B}_W + \mathbf{b}_{\text{hard}} + \mathbf{S}_{\text{soft}}\,\mathbf{B}_{\text{local}}""",
-        body = """Earth's magnetic field (\(\approx 30\text{–}60\,\mu\text{T}\)) does not lie flat along the horizon — it dips downward or upward depending on latitude (magnetic inclination). Bring the phone near a laptop or magnet to watch the purple vector bend and stretch well outside the unit sphere."""
-    ),
-    TheorySection(
-        heading = "Try These Experiments Now",
-        body = """• Experiment A (Tilt): In Body Frame mode, tilt the phone slowly; watch the amber specific-force arrow stay on the unit sphere (\(\|\mathbf{f}_B\| \approx 9.81\text{ m/s}^2\)).
-• Experiment B (Equivalence): Slide the phone briskly across a flat table — \(\mathbf{f}_B\) tilts away from \(+Z\) even though the phone stayed level! Tap Pause mid-motion and orbit the 3D view.
-• Experiment C (World Frame): Switch to World Frame and rotate the phone in your hand — the phone model mirrors your hand while \(R_{WB}\mathbf{f}_B\) stays pointing straight up."""
-    )
-)
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -101,6 +76,7 @@ fun Chapter1Screen(onBack: () -> Unit) {
 
     val snapshot by sensorHub.snapshot.collectAsState()
 
+    var activeTab by remember { mutableStateOf(Chapter1Tab.READ) }
     var paused by remember { mutableStateOf(false) }
     var frameMode by remember { mutableStateOf(FrameMode.BODY) }
     var showAccel by remember { mutableStateOf(true) }
@@ -108,27 +84,19 @@ fun Chapter1Screen(onBack: () -> Unit) {
     var showMag by remember { mutableStateOf(true) }
     var showSphere by remember { mutableStateOf(true) }
     var selectedPlot by remember { mutableStateOf(PlotChannel.ACCEL) }
-    var showTheory by remember { mutableStateOf(false) }
 
-    DisposableEffect(sensorHub) {
-        sensorHub.start()
+    // Stream sensors only while in the interactive 3D Lab tab
+    DisposableEffect(sensorHub, activeTab) {
+        if (activeTab == Chapter1Tab.LAB) {
+            sensorHub.start()
+        }
         onDispose { sensorHub.stop() }
     }
 
-    // Build live 3D vector list (normalized nicely to unit-sphere scale)
     val vectors = buildList {
-        if (showAccel) {
-            // 1g = 9.81 m/s^2 -> length 1.0 on unit sphere
-            add(SceneVector(snapshot.accel / 9.81, 0.98f, 0.75f, 0.14f, inBodyFrame = true))
-        }
-        if (showGyro) {
-            // 3.0 rad/s -> length 1.0
-            add(SceneVector(snapshot.gyro / 3.0, 0.13f, 0.83f, 0.93f, inBodyFrame = true))
-        }
-        if (showMag) {
-            // 50 uT -> length 1.0
-            add(SceneVector(snapshot.mag / 50.0, 0.75f, 0.52f, 0.99f, inBodyFrame = true))
-        }
+        if (showAccel) add(SceneVector(snapshot.accel / 9.81, 0.98f, 0.75f, 0.14f, inBodyFrame = true))
+        if (showGyro) add(SceneVector(snapshot.gyro / 3.0, 0.13f, 0.83f, 0.93f, inBodyFrame = true))
+        if (showMag) add(SceneVector(snapshot.mag / 50.0, 0.75f, 0.52f, 0.99f, inBodyFrame = true))
     }
 
     val sceneState = SceneState(
@@ -147,8 +115,12 @@ fun Chapter1Screen(onBack: () -> Unit) {
                     Column {
                         Text("Ch 1: Sensor Physics & Frames", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                         Text(
-                            text = if (paused) "PAUSED — Drag to inspect 3D" else "LIVE • Drag to orbit, pinch to zoom",
-                            color = if (paused) LabColors.Accel else LabColors.TextSecondary,
+                            text = when {
+                                activeTab == Chapter1Tab.READ -> "Standalone Textbook • Tap derivations to expand"
+                                paused -> "PAUSED — Drag to inspect 3D"
+                                else -> "LIVE • Drag to orbit, pinch to zoom"
+                            },
+                            color = if (activeTab == Chapter1Tab.LAB && paused) LabColors.Accel else LabColors.TextSecondary,
                             fontSize = 11.sp
                         )
                     }
@@ -159,21 +131,20 @@ fun Chapter1Screen(onBack: () -> Unit) {
                     }
                 },
                 actions = {
-                    IconButton(onClick = {
-                        paused = !paused
-                        sensorHub.paused = paused
-                    }) {
-                        Icon(
-                            if (paused) Icons.Default.PlayArrow else Icons.Default.Pause,
-                            contentDescription = if (paused) "Resume" else "Pause",
-                            tint = if (paused) LabColors.Accel else LabColors.TextPrimary
-                        )
-                    }
-                    IconButton(onClick = { renderer.camera.reset() }) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Reset Camera")
-                    }
-                    IconButton(onClick = { showTheory = true }) {
-                        Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = "Theory Notes", tint = LabColors.Accent)
+                    if (activeTab == Chapter1Tab.LAB) {
+                        IconButton(onClick = {
+                            paused = !paused
+                            sensorHub.paused = paused
+                        }) {
+                            Icon(
+                                if (paused) Icons.Default.PlayArrow else Icons.Default.Pause,
+                                contentDescription = if (paused) "Resume" else "Pause",
+                                tint = if (paused) LabColors.Accel else LabColors.TextPrimary
+                            )
+                        }
+                        IconButton(onClick = { renderer.camera.reset() }) {
+                            Icon(Icons.Default.Refresh, contentDescription = "Reset Camera")
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -189,119 +160,172 @@ fun Chapter1Screen(onBack: () -> Unit) {
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // 3D OpenGL ES 3.0 Viewport with HUD overlay
-            Box(
+            // Top Chapter Tab Bar: Read | 3D Sensor Lab
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(300.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .border(1.dp, LabColors.Border, RoundedCornerShape(16.dp))
+                    .background(LabColors.Surface)
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(LabColors.Background)
+                    .border(1.dp, LabColors.Border, RoundedCornerShape(10.dp))
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Viewport3D(
-                    sceneState = sceneState,
-                    renderer = renderer,
-                    modifier = Modifier.fillMaxSize()
+                Chapter1Tab.entries.forEach { tab ->
+                    val selected = activeTab == tab
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(if (selected) LabColors.Accent else Color.Transparent)
+                            .clickable { activeTab = tab }
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = tab.label,
+                            color = if (selected) LabColors.Background else LabColors.TextSecondary,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+
+            if (activeTab == Chapter1Tab.READ) {
+                TextbookReaderView(
+                    chapter = CHAPTER_1_TEXTBOOK,
+                    onOpenLab = { key ->
+                        when (key) {
+                            "body" -> {
+                                frameMode = FrameMode.BODY
+                                selectedPlot = PlotChannel.ACCEL
+                            }
+                            "world" -> {
+                                frameMode = FrameMode.WORLD
+                                selectedPlot = PlotChannel.ACCEL
+                            }
+                            "mag" -> {
+                                frameMode = FrameMode.BODY
+                                selectedPlot = PlotChannel.MAG
+                                showMag = true
+                            }
+                        }
+                        activeTab = Chapter1Tab.LAB
+                    },
+                    modifier = Modifier.weight(1f)
                 )
-
-                // Top-left Frame Mode Switcher
-                Row(
+            } else {
+                Column(
                     modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(10.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(LabColors.Surface.copy(alpha = 0.85f))
-                        .border(1.dp, LabColors.Border, RoundedCornerShape(10.dp))
-                        .padding(3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    ModePill("Body {B}", frameMode == FrameMode.BODY) { frameMode = FrameMode.BODY }
-                    ModePill("World {W}", frameMode == FrameMode.WORLD) { frameMode = FrameMode.WORLD }
-                }
+                    // 3D OpenGL ES 3.0 Viewport with HUD overlay
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(300.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .border(1.dp, LabColors.Border, RoundedCornerShape(16.dp))
+                    ) {
+                        Viewport3D(
+                            sceneState = sceneState,
+                            renderer = renderer,
+                            modifier = Modifier.fillMaxSize()
+                        )
 
-                // Bottom-left Legend
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(10.dp)
-                        .background(LabColors.Background.copy(alpha = 0.72f), RoundedCornerShape(8.dp))
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text("+X", color = LabColors.AxisX, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                    Text("+Y", color = LabColors.AxisY, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                    Text("+Z", color = LabColors.AxisZ, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                    if (showAccel) Text("f(g)", color = LabColors.Accel, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                    if (showGyro) Text("ω", color = LabColors.Gyro, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                    if (showMag) Text("B", color = LabColors.Mag, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(10.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(LabColors.Surface.copy(alpha = 0.85f))
+                                .border(1.dp, LabColors.Border, RoundedCornerShape(10.dp))
+                                .padding(3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            ModePill("Body {B}", frameMode == FrameMode.BODY) { frameMode = FrameMode.BODY }
+                            ModePill("World {W}", frameMode == FrameMode.WORLD) { frameMode = FrameMode.WORLD }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(10.dp)
+                                .background(LabColors.Background.copy(alpha = 0.72f), RoundedCornerShape(8.dp))
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text("+X", color = LabColors.AxisX, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            Text("+Y", color = LabColors.AxisY, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            Text("+Z", color = LabColors.AxisZ, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            if (showAccel) Text("f(g)", color = LabColors.Accel, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            if (showGyro) Text("ω", color = LabColors.Gyro, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            if (showMag) Text("B", color = LabColors.Mag, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    // Vector Visibility Toggle Chips
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        VectorChip("Accel f", showAccel, LabColors.Accel) { showAccel = !showAccel }
+                        VectorChip("Gyro ω", showGyro, LabColors.Gyro) { showGyro = !showGyro }
+                        VectorChip("Mag B", showMag, LabColors.Mag) { showMag = !showMag }
+                        VectorChip("S² Sphere", showSphere, LabColors.Accent) { showSphere = !showSphere }
+                    }
+
+                    // Live Signal Selector + LaTeX Equation + Readout + Oscilloscope
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(LabColors.Surface, RoundedCornerShape(14.dp))
+                            .border(1.dp, LabColors.Border, RoundedCornerShape(14.dp))
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            ChannelTab("Accel (m/s²)", selectedPlot == PlotChannel.ACCEL, LabColors.Accel, Modifier.weight(1f)) {
+                                selectedPlot = PlotChannel.ACCEL
+                            }
+                            ChannelTab("Gyro (rad/s)", selectedPlot == PlotChannel.GYRO, LabColors.Gyro, Modifier.weight(1f)) {
+                                selectedPlot = PlotChannel.GYRO
+                            }
+                            ChannelTab("Mag (μT)", selectedPlot == PlotChannel.MAG, LabColors.Mag, Modifier.weight(1f)) {
+                                selectedPlot = PlotChannel.MAG
+                            }
+                        }
+
+                        val (vec, hz, history, yLim, unit) = when (selectedPlot) {
+                            PlotChannel.ACCEL -> PlotDisplay(snapshot.accel, snapshot.accelHz, snapshot.accelHistory, 20f, "m/s²")
+                            PlotChannel.GYRO -> PlotDisplay(snapshot.gyro, snapshot.gyroHz, snapshot.gyroHistory, 6f, "rad/s")
+                            PlotChannel.MAG -> PlotDisplay(snapshot.mag, snapshot.magHz, snapshot.magHistory, 80f, "μT")
+                        }
+
+                        val (activeLatex, activeHex) = when (selectedPlot) {
+                            PlotChannel.ACCEL -> """\mathbf{f}_B = R_{WB}^\top(\mathbf{a}_W - \mathbf{g}_W)""" to "#FBBF24"
+                            PlotChannel.GYRO -> """\dot{R}_{WB} = R_{WB}\,[\boldsymbol{\omega}_B]_\times, \quad \boldsymbol{\omega}_B \in \mathbb{R}^3""" to "#22D3EE"
+                            PlotChannel.MAG -> """\mathbf{B}_B = \mathbf{S}_{\text{soft}}\,R_{WB}^\top \mathbf{B}_W + \mathbf{b}_{\text{hard}}""" to "#C084FC"
+                        }
+
+                        LatexFormulaCard(latex = activeLatex, accentHex = activeHex)
+                        VectorReadoutRow(vec = vec, hz = hz, unit = unit)
+                        SignalPlot(samples = history, yLimit = yLim, unit = unit)
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
                 }
             }
-
-            // Vector Visibility Toggle Chips
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                VectorChip("Accel f", showAccel, LabColors.Accel) { showAccel = !showAccel }
-                VectorChip("Gyro ω", showGyro, LabColors.Gyro) { showGyro = !showGyro }
-                VectorChip("Mag B", showMag, LabColors.Mag) { showMag = !showMag }
-                VectorChip("S² Sphere", showSphere, LabColors.Accent) { showSphere = !showSphere }
-            }
-
-            // Live Signal Selector + Readout + Oscilloscope
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(LabColors.Surface, RoundedCornerShape(14.dp))
-                    .border(1.dp, LabColors.Border, RoundedCornerShape(14.dp))
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    ChannelTab("Accel (m/s²)", selectedPlot == PlotChannel.ACCEL, LabColors.Accel, Modifier.weight(1f)) {
-                        selectedPlot = PlotChannel.ACCEL
-                    }
-                    ChannelTab("Gyro (rad/s)", selectedPlot == PlotChannel.GYRO, LabColors.Gyro, Modifier.weight(1f)) {
-                        selectedPlot = PlotChannel.GYRO
-                    }
-                    ChannelTab("Mag (μT)", selectedPlot == PlotChannel.MAG, LabColors.Mag, Modifier.weight(1f)) {
-                        selectedPlot = PlotChannel.MAG
-                    }
-                }
-
-                val (vec, hz, history, yLim, unit) = when (selectedPlot) {
-                    PlotChannel.ACCEL -> PlotDisplay(snapshot.accel, snapshot.accelHz, snapshot.accelHistory, 20f, "m/s²")
-                    PlotChannel.GYRO -> PlotDisplay(snapshot.gyro, snapshot.gyroHz, snapshot.gyroHistory, 6f, "rad/s")
-                    PlotChannel.MAG -> PlotDisplay(snapshot.mag, snapshot.magHz, snapshot.magHistory, 80f, "μT")
-                }
-
-                val (activeLatex, activeHex) = when (selectedPlot) {
-                    PlotChannel.ACCEL -> """\mathbf{f}_B = R_{WB}^\top(\mathbf{a}_W - \mathbf{g}_W)""" to "#FBBF24"
-                    PlotChannel.GYRO -> """\dot{R}_{WB} = R_{WB}\,[\boldsymbol{\omega}_B]_\times, \quad \boldsymbol{\omega}_B \in \mathbb{R}^3""" to "#22D3EE"
-                    PlotChannel.MAG -> """\mathbf{B}_B = R_{WB}^\top \mathbf{B}_W + \mathbf{b}_{\text{hard}}""" to "#C084FC"
-                }
-
-                LatexFormulaCard(latex = activeLatex, accentHex = activeHex)
-                VectorReadoutRow(vec = vec, hz = hz, unit = unit)
-                SignalPlot(samples = history, yLimit = yLim, unit = unit)
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
         }
-    }
-
-    if (showTheory) {
-        TheorySheet(
-            title = "Chapter 1 — Sensor Physics & Frames",
-            sections = CHAPTER_1_THEORY,
-            onDismiss = { showTheory = false }
-        )
     }
 }
 
