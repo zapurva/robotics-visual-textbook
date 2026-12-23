@@ -43,6 +43,14 @@ data class SceneTrail(
     val breakJumpThreshold: Double = 1.5
 )
 
+data class ScenePointCloud(
+    val points: List<Vec3>,
+    val r: Float,
+    val g: Float,
+    val b: Float,
+    val alpha: Float = 0.92f
+)
+
 data class SceneState(
     val bodyRotation: SO3 = SO3.IDENTITY,
     val vectors: List<SceneVector> = emptyList(),
@@ -52,7 +60,8 @@ data class SceneState(
     val showPrimaryBody: Boolean = true,
     val primaryOffset: Vec3 = Vec3.ZERO,
     val secondaryBodies: List<SceneBody> = emptyList(),
-    val trails: List<SceneTrail> = emptyList()
+    val trails: List<SceneTrail> = emptyList(),
+    val pointClouds: List<ScenePointCloud> = emptyList()
 )
 
 /**
@@ -90,6 +99,12 @@ class GlSceneRenderer(
     private val dynamicLineData = FloatArray(MAX_DYNAMIC_FLOATS)
     private val dynamicLineBuffer: FloatBuffer = ByteBuffer
         .allocateDirect(MAX_DYNAMIC_FLOATS * 4)
+        .order(ByteOrder.nativeOrder())
+        .asFloatBuffer()
+
+    private val pointCloudData = FloatArray(MAX_POINT_FLOATS)
+    private val pointCloudBuffer: FloatBuffer = ByteBuffer
+        .allocateDirect(MAX_POINT_FLOATS * 4)
         .order(ByteOrder.nativeOrder())
         .asFloatBuffer()
 
@@ -166,6 +181,34 @@ class GlSceneRenderer(
             GLES30.glLineWidth(4.5f)
             drawBuffer(dynamicLineBuffer, dynVerts, GLES30.GL_LINES)
         }
+
+        // 5. 3D Point clouds (e.g. magnetometer ellipsoid samples, triangulated landmarks)
+        if (state.pointClouds.isNotEmpty()) {
+            val ptCount = fillPointClouds(state)
+            if (ptCount > 0) {
+                drawBuffer(pointCloudBuffer, ptCount, GLES30.GL_POINTS)
+            }
+        }
+    }
+
+    private fun fillPointClouds(state: SceneState): Int {
+        var idx = 0
+        for (cloud in state.pointClouds) {
+            for (p in cloud.points) {
+                if (idx + FLOATS_PER_VERTEX > MAX_POINT_FLOATS) break
+                pointCloudData[idx++] = p.x.toFloat()
+                pointCloudData[idx++] = p.y.toFloat()
+                pointCloudData[idx++] = p.z.toFloat()
+                pointCloudData[idx++] = cloud.r
+                pointCloudData[idx++] = cloud.g
+                pointCloudData[idx++] = cloud.b
+                pointCloudData[idx++] = cloud.alpha
+            }
+        }
+        pointCloudBuffer.clear()
+        pointCloudBuffer.put(pointCloudData, 0, idx)
+        pointCloudBuffer.position(0)
+        return idx / FLOATS_PER_VERTEX
     }
 
     private fun fillDynamicGeometry(state: SceneState): Int {
@@ -454,6 +497,7 @@ class GlSceneRenderer(
         private const val PHONE_HZ = 0.035f
         private const val FLOATS_PER_VERTEX = 7 // x, y, z, r, g, b, a
         private const val MAX_DYNAMIC_FLOATS = 8192 * FLOATS_PER_VERTEX
+        private const val MAX_POINT_FLOATS = 3000 * FLOATS_PER_VERTEX
 
         private const val VERTEX_SHADER = """#version 300 es
             layout(location = 0) in vec3 aPos;
@@ -462,6 +506,7 @@ class GlSceneRenderer(
             out vec4 vColor;
             void main() {
                 gl_Position = uMvp * vec4(aPos, 1.0);
+                gl_PointSize = 11.0;
                 vColor = aColor;
             }
         """
