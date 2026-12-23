@@ -69,7 +69,7 @@ private val TRACK_1_CHAPTERS = listOf(
         title = "Sensor Noise, Bias & Calibration",
         subtitle = "3D magnetometer ellipsoid fitting, gyro bias removal & Allan deviation.",
         concepts = "Hard/Soft iron • Allan variance • Random walk",
-        available = false
+        available = true
     ),
     ChapterEntry(
         number = 4,

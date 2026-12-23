@@ -15,21 +15,51 @@ import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Streams hardware Accelerometer, Gyroscope, Magnetometer, and Rotation Vector sensors.
- * High-rate events update internal buffers immediately while UI snapshots emit at ~50 Hz.
+ * Supports optional raw uncalibrated streams (exposing Android's internal bias estimates too)
+ * and full-rate per-sample callbacks for high-rate integration, Allan variance, and calibration.
  */
 class ImuSensorHub(
     context: Context,
     private val samplingDelay: Int = SensorManager.SENSOR_DELAY_GAME,
-    private val onGyroSample: ((timestampNs: Long, omega: Vec3) -> Unit)? = null
+    private val useUncalibrated: Boolean = false,
+    private val onAccelSample: ((timestampNs: Long, accel: Vec3) -> Unit)? = null,
+    private val onGyroSample: ((timestampNs: Long, omega: Vec3) -> Unit)? = null,
+    private val onMagSample: ((timestampNs: Long, mag: Vec3) -> Unit)? = null
 ) : SensorEventListener {
 
     private val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
 
-    private val accelSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
-    private val gyroSensor = sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
-    private val magSensor = sensorManager.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)
+    private val accelSensor = if (useUncalibrated) {
+        sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER_UNCALIBRATED)
+            ?: sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+    } else {
+        sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+    }
+
+    private val gyroSensor = if (useUncalibrated) {
+        sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE_UNCALIBRATED)
+            ?: sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+    } else {
+        sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+    }
+
+    private val magSensor = if (useUncalibrated) {
+        sensorManager.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD_UNCALIBRATED)
+            ?: sensorManager.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)
+    } else {
+        sensorManager.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)
+    }
+
     private val rotSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
         ?: sensorManager.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
+
+    val usingUncalibratedGyro: Boolean = gyroSensor?.type == Sensor.TYPE_GYROSCOPE_UNCALIBRATED
+    val usingUncalibratedMag: Boolean = magSensor?.type == Sensor.TYPE_MAGNETIC_FIELD_UNCALIBRATED
+
+    @Volatile var androidGyroBias: Vec3 = Vec3.ZERO
+        private set
+    @Volatile var androidMagBias: Vec3 = Vec3.ZERO
+        private set
 
     private val accelBuf = Vec3RingBuffer(PLOT_WINDOW)
     private val gyroBuf = Vec3RingBuffer(PLOT_WINDOW)
@@ -59,15 +89,15 @@ class ImuSensorHub(
         val registered = mutableListOf<String>()
         accelSensor?.let {
             sensorManager.registerListener(this, it, samplingDelay)
-            registered.add("Accel")
+            registered.add(if (it.type == Sensor.TYPE_ACCELEROMETER_UNCALIBRATED) "Accel(Uncal)" else "Accel")
         }
         gyroSensor?.let {
             sensorManager.registerListener(this, it, samplingDelay)
-            registered.add("Gyro")
+            registered.add(if (it.type == Sensor.TYPE_GYROSCOPE_UNCALIBRATED) "Gyro(Uncal)" else "Gyro")
         }
         magSensor?.let {
             sensorManager.registerListener(this, it, samplingDelay)
-            registered.add("Mag")
+            registered.add(if (it.type == Sensor.TYPE_MAGNETIC_FIELD_UNCALIBRATED) "Mag(Uncal)" else "Mag")
         }
         rotSensor?.let {
             sensorManager.registerListener(this, it, samplingDelay)
@@ -86,31 +116,38 @@ class ImuSensorHub(
         val ts = event.timestamp
 
         when (event.sensor.type) {
-            Sensor.TYPE_ACCELEROMETER -> {
+            Sensor.TYPE_ACCELEROMETER, Sensor.TYPE_ACCELEROMETER_UNCALIBRATED -> {
                 val v = Vec3(event.values[0].toDouble(), event.values[1].toDouble(), event.values[2].toDouble())
                 latestAccel = v
                 accelBuf.add(v)
                 accelHz = smoothHz(accelHz, lastAccelNs, ts)
                 lastAccelNs = ts
+                onAccelSample?.invoke(ts, v)
             }
-            Sensor.TYPE_GYROSCOPE -> {
+            Sensor.TYPE_GYROSCOPE, Sensor.TYPE_GYROSCOPE_UNCALIBRATED -> {
                 val v = Vec3(event.values[0].toDouble(), event.values[1].toDouble(), event.values[2].toDouble())
+                if (event.sensor.type == Sensor.TYPE_GYROSCOPE_UNCALIBRATED && event.values.size >= 6) {
+                    androidGyroBias = Vec3(event.values[3].toDouble(), event.values[4].toDouble(), event.values[5].toDouble())
+                }
                 latestGyro = v
                 gyroBuf.add(v)
                 gyroHz = smoothHz(gyroHz, lastGyroNs, ts)
                 lastGyroNs = ts
                 onGyroSample?.invoke(ts, v)
             }
-            Sensor.TYPE_MAGNETIC_FIELD -> {
+            Sensor.TYPE_MAGNETIC_FIELD, Sensor.TYPE_MAGNETIC_FIELD_UNCALIBRATED -> {
                 val v = Vec3(event.values[0].toDouble(), event.values[1].toDouble(), event.values[2].toDouble())
+                if (event.sensor.type == Sensor.TYPE_MAGNETIC_FIELD_UNCALIBRATED && event.values.size >= 6) {
+                    androidMagBias = Vec3(event.values[3].toDouble(), event.values[4].toDouble(), event.values[5].toDouble())
+                }
                 latestMag = v
                 magBuf.add(v)
                 magHz = smoothHz(magHz, lastMagNs, ts)
                 lastMagNs = ts
+                onMagSample?.invoke(ts, v)
             }
             Sensor.TYPE_ROTATION_VECTOR, Sensor.TYPE_GAME_ROTATION_VECTOR -> {
                 SensorManager.getRotationMatrixFromVector(rotMatrixBuf, event.values)
-                // Row-major 3x3 rotation matrix mapping body frame -> world ENU frame
                 latestRot = SO3(
                     Mat3(
                         rotMatrixBuf[0].toDouble(), rotMatrixBuf[1].toDouble(), rotMatrixBuf[2].toDouble(),
@@ -121,7 +158,6 @@ class ImuSensorHub(
             }
         }
 
-        // Throttle Compose snapshot emissions to ~50 Hz
         if (ts - lastEmitNs >= EMIT_INTERVAL_NS) {
             lastEmitNs = ts
             _snapshot.value = SensorSnapshot(
@@ -140,7 +176,7 @@ class ImuSensorHub(
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {
-        // No-op in v0.1; magnetometer accuracy will be surfaced in Chapter 3 calibration.
+        // Handled explicitly in calibration labs
     }
 
     private fun smoothHz(prevHz: Double, prevTs: Long, currTs: Long): Double {
