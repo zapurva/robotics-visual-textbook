@@ -166,4 +166,68 @@ object LinearAlgebra {
         )
         return eig.eigenvectors * dInv * eig.eigenvectors.transpose()
     }
+
+    /**
+     * Exact Singular Value Decomposition B = U * diag(s0, s1, s2) * V^T
+     * with s0 >= s1 >= s2 >= 0, orthogonal U, V in O(3), and det(V) = +1.
+     */
+    fun svd3x3(b: Mat3): Svd3x3 {
+        val eig = jacobiSymmetricEigen3x3(b.transpose() * b)
+        val s0 = sqrt(eig.l0.coerceAtLeast(0.0))
+        val s1 = sqrt(eig.l1.coerceAtLeast(0.0))
+        val s2 = sqrt(eig.l2.coerceAtLeast(0.0))
+
+        val v0 = eig.eigenvectors.col0()
+        val v1 = eig.eigenvectors.col1()
+        val v2 = eig.eigenvectors.col2()
+
+        if (s0 < 1e-12) {
+            return Svd3x3(Mat3.IDENTITY, Vec3.ZERO, Mat3.IDENTITY)
+        }
+
+        val u0 = (b * v0).normalized()
+
+        val u1 = if (s1 > 1e-12) {
+            val raw1 = b * v1
+            val orth1 = raw1 - u0 * (u0 dot raw1)
+            if (orth1.norm() > 1e-12) orth1.normalized() else arbitraryOrthogonal(u0)
+        } else {
+            arbitraryOrthogonal(u0)
+        }
+
+        val u2Rh = (u0 cross u1).normalized()
+        val u2 = if (s2 > 1e-12 && (u2Rh dot (b * v2)) < 0.0) -u2Rh else u2Rh
+
+        val u = Mat3.fromColumns(u0, u1, u2)
+        return Svd3x3(u = u, singularValues = Vec3(s0, s1, s2), v = eig.eigenvectors)
+    }
+
+    /**
+     * Finds the optimal proper rotation R* in SO(3) maximizing tr(R^T * B)
+     * (Markley's SVD solution to Wahba's problem / Kabsch-Umeyama projection):
+     *   R* = U * diag(1, 1, det(U) * det(V)) * V^T
+     */
+    fun closestRotationSO3(b: Mat3): SO3 {
+        val svd = svd3x3(b)
+        val d = if (svd.u.det() * svd.v.det() < 0.0) -1.0 else 1.0
+        val diag = Mat3(
+            1.0, 0.0, 0.0,
+            0.0, 1.0, 0.0,
+            0.0, 0.0, d
+        )
+        return SO3(svd.u * diag * svd.v.transpose()).reorthogonalize()
+    }
+
+    private fun arbitraryOrthogonal(u: Vec3): Vec3 {
+        val ref = if (abs(u.z) < 0.9) Vec3.UNIT_Z else Vec3.UNIT_X
+        return (u cross ref).normalized()
+    }
 }
+
+/** Singular Value Decomposition B = U * diag(singularValues) * V^T with s0 >= s1 >= s2 >= 0. */
+data class Svd3x3(
+    val u: Mat3,
+    val singularValues: Vec3,
+    val v: Mat3
+)
+

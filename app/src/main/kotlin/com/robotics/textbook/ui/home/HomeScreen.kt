@@ -76,7 +76,7 @@ private val TRACK_1_CHAPTERS = listOf(
         title = "Static Attitude Determination",
         subtitle = "Instantaneous orientation from gravity & magnetic north (no integration).",
         concepts = "Wahba's problem • TRIAD • SVD • Linear accel disturbance",
-        available = false
+        available = true
     ),
     ChapterEntry(
         number = 5,
