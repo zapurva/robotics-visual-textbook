@@ -14,6 +14,7 @@ import com.robotics.textbook.ui.chapters.Chapter1Screen
 import com.robotics.textbook.ui.chapters.Chapter2Screen
 import com.robotics.textbook.ui.chapters.Chapter3Screen
 import com.robotics.textbook.ui.chapters.Chapter4Screen
+import com.robotics.textbook.ui.chapters.Chapter5Screen
 import com.robotics.textbook.ui.home.HomeScreen
 import com.robotics.textbook.ui.theme.RoboticsTextbookTheme
 
@@ -55,6 +56,7 @@ class MainActivity : ComponentActivity() {
                         2 -> Chapter2Screen(onBack = { currentScreen = Screen.Home })
                         3 -> Chapter3Screen(onBack = { currentScreen = Screen.Home })
                         4 -> Chapter4Screen(onBack = { currentScreen = Screen.Home })
+                        5 -> Chapter5Screen(onBack = { currentScreen = Screen.Home })
                         else -> HomeScreen(
                             capabilities = capabilities,
                             onOpenChapter = { num -> currentScreen = Screen.Chapter(num) },
