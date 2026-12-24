@@ -83,7 +83,7 @@ private val TRACK_1_CHAPTERS = listOf(
         title = "Filtering on Manifolds (ES-EKF)",
         subtitle = "Complementary filter & Error-State EKF with live Q/R sliders & uncertainty cones.",
         concepts = "ES-EKF • ⊞ / ⊟ perturbations • Observability",
-        available = false
+        available = true
     )
 )
 

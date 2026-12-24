@@ -9,12 +9,12 @@ An interactive, ground-up Android visual textbook for robotics covering **IMUs, 
 
 ## Curriculum Roadmap
 
-### Track 1 — IMU, Lie Theory & 3D Visualization
-1. **Chapter 1 — Sensor Physics & Coordinate Frames** *(Live in v0.1)*: Live 3D body/world frame viewport, specific force $\mathbf{f} = R^\top(\mathbf{a} - \mathbf{g})$, angular velocity $\boldsymbol{\omega}$, geomagnetic field $\mathbf{B}$, oscilloscope plots, and built-in theory notes.
-2. **Chapter 2 — Rotations & the $SO(3)$ Manifold**: Euler gimbal lock vs. exponential map integration, $\mathfrak{so}(3)$ rotation-vector ball, and $\Delta t$ non-commutativity lab.
-3. **Chapter 3 — Sensor Noise, Bias & Calibration**: 3D magnetometer ellipsoid fitting (hard/soft-iron correction), gyro bias estimation, and Allan deviation.
-4. **Chapter 4 — Static Attitude Determination**: Wahba's problem / TRIAD from instantaneous gravity & magnetic vectors.
-5. **Chapter 5 — Filtering on Manifolds**: Complementary filter & Error-State EKF (ES-EKF on $SO(3)$) with live $Q/R$ sliders, uncertainty cones, and yaw observability toggle.
+### Track 1 — IMU, Lie Theory & 3D Visualization *(Complete in v0.5.0 — Offline LaTeX + Interactive 3D Labs)*
+1. **Chapter 1 — Sensor Physics & Coordinate Frames:** Live 3D body/world frame viewport, specific force $\mathbf{f} = R^\top(\mathbf{a} - \mathbf{g})$, angular velocity $\boldsymbol{\omega}$, geomagnetic field $\mathbf{B}$, oscilloscope plots, and standalone textbook derivations.
+2. **Chapter 2 — Rotations & the $SO(3)$ Manifold:** Euler gimbal lock vs. exponential map integration, $\mathfrak{so}(3)$ $\pi$-ball trajectory & right Jacobian $J_r^{-1}$, and $\Delta t$ BCH coning lab.
+3. **Chapter 3 — Sensor Noise, Bias & Calibration:** 3D magnetometer hard/soft-iron ellipsoid fitting (`GL_POINTS` cloud), raw vs. bias-compensated gyro drift, and live IEEE 952 overlapping Allan deviation.
+4. **Chapter 4 — Static Attitude Determination:** Black's TRIAD (Gravity vs. Mag primary), Markley's Wahba SVD with live weight slider, and Static vs. Pure Gyro disturbance lab.
+5. **Chapter 5 — Filtering on Manifolds:** Mahony nonlinear complementary filter & Joan Solà's 6-DOF Error-State EKF (`ES-EKF` on $SO(3)\times\mathbb{R}^3$), online gyro-bias estimation, live $Q/R$ sliders, accel shock gating, and 3D $3\sigma$ spherical uncertainty cones demonstrating yaw unobservability.
 
 ### Track 2 — Camera2, Projective Geometry & Multi-View Vision *(Planned)*
 - Pinhole intrinsics $K$, lens distortion, planar homographies, Zhang's camera calibration, epipolar geometry ($E, F$), and Visual-Inertial fusion.
