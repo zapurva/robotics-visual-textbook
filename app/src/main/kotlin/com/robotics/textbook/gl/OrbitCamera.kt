@@ -1,6 +1,7 @@
 package com.robotics.textbook.gl
 
 import android.opengl.Matrix
+import com.robotics.textbook.math.Vec3
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -38,6 +39,17 @@ class OrbitCamera(
     }
 
     @Synchronized
+    fun eyePosition(): Vec3 {
+        val cosE = cos(elevationRad).toDouble()
+        val dist = distance.toDouble()
+        return Vec3(
+            dist * cosE * cos(azimuthRad).toDouble(),
+            dist * cosE * sin(azimuthRad).toDouble(),
+            dist * sin(elevationRad).toDouble()
+        )
+    }
+
+    @Synchronized
     fun computeViewProjection(aspectRatio: Float): FloatArray {
         val cosE = cos(elevationRad)
         val eyeX = distance * cosE * cos(azimuthRad)
@@ -50,7 +62,7 @@ class OrbitCamera(
             0f, 0f, 0f,
             0f, 0f, 1f
         )
-        Matrix.perspectiveM(projMatrix, 0, 45f, aspectRatio.coerceAtLeast(0.1f), 0.1f, 50f)
+        Matrix.perspectiveM(projMatrix, 0, 45f, aspectRatio.coerceAtLeast(0.1f), 0.5f, 50f)
         Matrix.multiplyMM(vpMatrix, 0, projMatrix, 0, viewMatrix, 0)
         return vpMatrix.copyOf()
     }

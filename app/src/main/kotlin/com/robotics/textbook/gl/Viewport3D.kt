@@ -1,12 +1,17 @@
 package com.robotics.textbook.gl
 
 import android.opengl.GLSurfaceView
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.viewinterop.AndroidView
@@ -14,7 +19,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 
 /**
- * Reusable Compose wrapper around an OpenGL ES 3.0 GLSurfaceView with drag-to-orbit and pinch-to-zoom.
+ * Reusable Compose wrapper around an OpenGL ES 3.0 GLSurfaceView with 24-bit depth buffer
+ * and separated 1-finger drag-to-orbit / 2-finger pinch-to-zoom controls.
  */
 @Composable
 fun Viewport3D(
@@ -24,17 +30,21 @@ fun Viewport3D(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val density = context.resources.displayMetrics.density
 
-    val glView = remember {
+    val glView = remember(renderer) {
+        renderer.pointSizePx = (density * 5.2f).coerceIn(8f, 24f)
         GLSurfaceView(context).apply {
             setEGLContextClientVersion(3)
-            setEGLConfigChooser(8, 8, 8, 8, 16, 0)
+            setEGLConfigChooser(8, 8, 8, 8, 24, 0)
             setRenderer(renderer)
             renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
         }
     }
 
-    renderer.sceneState = sceneState
+    SideEffect {
+        renderer.sceneState = sceneState
+    }
 
     DisposableEffect(lifecycleOwner, glView) {
         val observer = LifecycleEventObserver { _, event ->
@@ -54,9 +64,25 @@ fun Viewport3D(
     AndroidView(
         factory = { glView },
         modifier = modifier.pointerInput(renderer) {
-            detectTransformGestures { _, pan, zoom, _ ->
-                renderer.camera.orbit(pan.x, pan.y)
-                renderer.camera.zoom(zoom)
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false)
+                do {
+                    val event = awaitPointerEvent()
+                    val pressedCount = event.changes.count { it.pressed }
+                    if (pressedCount == 1) {
+                        val pan = event.calculatePan()
+                        if (pan.x != 0f || pan.y != 0f) {
+                            renderer.camera.orbit(pan.x, pan.y)
+                            event.changes.forEach { if (it.positionChanged()) it.consume() }
+                        }
+                    } else if (pressedCount >= 2) {
+                        val zoom = event.calculateZoom()
+                        if (zoom != 1f) {
+                            renderer.camera.zoom(zoom)
+                            event.changes.forEach { if (it.positionChanged()) it.consume() }
+                        }
+                    }
+                } while (event.changes.any { it.pressed })
             }
         }
     )

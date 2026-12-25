@@ -29,6 +29,7 @@ class ImuSensorHub(
     private val useUncalibrated: Boolean = false,
     private val enabledChannels: Set<ImuSensorChannel> = ImuSensorChannel.entries.toSet(),
     private val recordHistory: Boolean = false,
+    private val emitIntervalNs: Long = DEFAULT_EMIT_INTERVAL_NS,
     private val onAccelSample: ((timestampNs: Long, accel: Vec3) -> Unit)? = null,
     private val onGyroSample: ((timestampNs: Long, omega: Vec3) -> Unit)? = null,
     private val onMagSample: ((timestampNs: Long, mag: Vec3) -> Unit)? = null
@@ -226,7 +227,7 @@ class ImuSensorHub(
         }
 
         val nowElapsedNs = SystemClock.elapsedRealtimeNanos()
-        if (nowElapsedNs - lastEmitElapsedNs >= EMIT_INTERVAL_NS) {
+        if (nowElapsedNs - lastEmitElapsedNs >= emitIntervalNs) {
             lastEmitElapsedNs = nowElapsedNs
             _snapshot.value = SensorSnapshot(
                 accel = latestAccel,
@@ -263,6 +264,7 @@ class ImuSensorHub(
 
     companion object {
         private const val PLOT_WINDOW = 160
-        private const val EMIT_INTERVAL_NS = 20_000_000L // 50 Hz
+        const val DEFAULT_EMIT_INTERVAL_NS = 50_000_000L // 20 Hz UI telemetry
+        const val PLOT_EMIT_INTERVAL_NS = 25_000_000L // 40 Hz for live oscilloscope plots
     }
 }

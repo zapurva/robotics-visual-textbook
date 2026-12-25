@@ -35,9 +35,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,6 +48,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.robotics.textbook.gl.GlSceneRenderer
 import com.robotics.textbook.gl.SceneBody
 import com.robotics.textbook.gl.ScenePointCloud
@@ -55,11 +56,7 @@ import com.robotics.textbook.gl.SceneState
 import com.robotics.textbook.gl.SceneVector
 import com.robotics.textbook.gl.Viewport3D
 import com.robotics.textbook.math.AllanAnalysisResult
-import com.robotics.textbook.math.AllanVarianceCalculator
 import com.robotics.textbook.math.MagnetometerCalibrationResult
-import com.robotics.textbook.math.MagnetometerCalibrator
-import com.robotics.textbook.math.SO3
-import com.robotics.textbook.math.So3Integrator
 import com.robotics.textbook.math.Vec3
 import com.robotics.textbook.sensors.BindSensorHubToLifecycle
 import com.robotics.textbook.sensors.ImuSensorChannel
@@ -69,10 +66,7 @@ import com.robotics.textbook.ui.components.LatexFormulaCard
 import com.robotics.textbook.ui.components.SensorAvailabilityBanner
 import com.robotics.textbook.ui.components.TextbookReaderView
 import com.robotics.textbook.ui.theme.LabColors
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.withContext
 import kotlin.math.PI
 
 private enum class Chapter3Tab(val label: String) {
@@ -93,81 +87,31 @@ private enum class AllanSensorChoice(val label: String, val unit: String) {
     ACCEL("Accelerometer", "m/s²")
 }
 
-private data class GyroBiasLabState(
-    val rRaw: SO3 = SO3.IDENTITY,
-    val rCal: SO3 = SO3.IDENTITY,
-    val rawDriftDeg: Double = 0.0,
-    val calDriftDeg: Double = 0.0,
-    val elapsedSec: Double = 0.0,
-    val estimatedBias: Vec3 = Vec3.ZERO,
-    val androidBias: Vec3 = Vec3.ZERO,
-    val calibrating: Boolean = false
-)
-
-private data class MagLiveUiState(
-    val cloud: List<Vec3> = emptyList(),
-    val octants: Int = 0,
-    val latest: Vec3 = Vec3(0.0, 25.0, -40.0)
-)
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun Chapter3Screen(onBack: () -> Unit) {
+fun Chapter3Screen(
+    onBack: () -> Unit,
+    vm: Chapter3LabViewModel = viewModel()
+) {
     val context = LocalContext.current
     val magRenderer = remember { GlSceneRenderer() }
     val gyroRenderer = remember { GlSceneRenderer() }
 
-    var activeTab by remember { mutableStateOf(Chapter3Tab.READ) }
+    var activeTab by rememberSaveable { mutableStateOf(Chapter3Tab.READ) }
 
-    // --- Tab 2: Mag Ellipsoid State ---
+    // --- Tab 2: Mag Ellipsoid State (backed by Chapter3LabViewModel) ---
     var magCapturing by remember { mutableStateOf(false) }
-    var magCloudView by remember { mutableStateOf(MagCloudView.RAW) }
-    val magRawList = remember { ArrayList<Vec3>(1200) }
-    val magUiFlow = remember { MutableStateFlow(MagLiveUiState()) }
-    val magUi by magUiFlow.collectAsState()
-    var magCalibration by remember { mutableStateOf<MagnetometerCalibrationResult?>(null) }
+    var magCloudView by rememberSaveable { mutableStateOf(MagCloudView.RAW) }
+    val magUi by vm.magUiFlow.collectAsState()
 
-    // --- Tab 3: Gyro Bias State ---
-    var gyroOverlay by remember { mutableStateOf(false) }
-    val gyroLock = remember { Any() }
-    val gyroRawInt = remember { So3Integrator() }
-    val gyroCalInt = remember { So3Integrator() }
-    val gyroStateFlow = remember { MutableStateFlow(GyroBiasLabState()) }
-    val gyroState by gyroStateFlow.collectAsState()
+    // --- Tab 3: Gyro Bias State (backed by Chapter3LabViewModel) ---
+    var gyroOverlay by rememberSaveable { mutableStateOf(false) }
+    val gyroState by vm.gyroStateFlow.collectAsState()
 
-    val gyroRuntime = remember {
-        object {
-            var lastTsNs = 0L
-            var startTsNs = 0L
-            var lastEmitNs = 0L
-            var estBias = Vec3.ZERO
-            var collecting = false
-            var calStartNs = 0L
-            var calSum = Vec3.ZERO
-            var calCount = 0
-        }
-    }
-
-    // --- Tab 4: Allan Deviation State ---
-    var allanChoice by remember { mutableStateOf(AllanSensorChoice.GYRO) }
+    // --- Tab 4: Allan Deviation State (backed by Chapter3LabViewModel) ---
+    var allanChoice by rememberSaveable { mutableStateOf(AllanSensorChoice.GYRO) }
     var allanRecording by remember { mutableStateOf(false) }
-    val allanLock = remember { Any() }
-    val allanSamples = remember { ArrayList<Vec3>(20_000) }
-    val allanTiming = remember {
-        object {
-            var startNs = 0L
-            var lastNs = 0L
-        }
-    }
-    var allanCountUi by remember { mutableIntStateOf(0) }
-    var allanAnalysis by remember { mutableStateOf<AllanAnalysisResult?>(null) }
-
-    val magLock = remember { Any() }
-    val magTiming = remember {
-        object {
-            var lastEmitNs = 0L
-        }
-    }
+    val allanUi by vm.allanUiFlow.collectAsState()
 
     // Thread-safe volatile mirror of Compose control flags read from ImuSensorThread
     val sensorFlags = remember {
@@ -198,11 +142,11 @@ fun Chapter3Screen(onBack: () -> Unit) {
                     sensorFlags.allanRecording &&
                     sensorFlags.allanChoice == AllanSensorChoice.ACCEL
                 ) {
-                    synchronized(allanLock) {
-                        if (allanSamples.size < 60_000) {
-                            if (allanTiming.startNs == 0L) allanTiming.startNs = tsNs
-                            allanTiming.lastNs = tsNs
-                            allanSamples.add(accel)
+                    synchronized(vm.allanLock) {
+                        if (vm.allanSamples.size < 60_000) {
+                            if (vm.allanStartNs == 0L) vm.allanStartNs = tsNs
+                            vm.allanLastNs = tsNs
+                            vm.allanSamples.add(accel)
                         }
                     }
                 }
@@ -210,36 +154,36 @@ fun Chapter3Screen(onBack: () -> Unit) {
             onGyroSample = { tsNs, rawOmega ->
                 val tab = sensorFlags.activeTab
                 if (tab == Chapter3Tab.GYRO_BIAS) {
-                    synchronized(gyroLock) {
-                        if (gyroRuntime.collecting) {
-                            if (gyroRuntime.calStartNs == 0L) gyroRuntime.calStartNs = tsNs
-                            gyroRuntime.calSum += rawOmega
-                            gyroRuntime.calCount++
-                            if (tsNs - gyroRuntime.calStartNs >= 3_000_000_000L && gyroRuntime.calCount > 20) {
-                                gyroRuntime.estBias = gyroRuntime.calSum / gyroRuntime.calCount.toDouble()
-                                gyroRuntime.collecting = false
-                                gyroRawInt.reset()
-                                gyroCalInt.reset()
-                                gyroRuntime.startTsNs = tsNs
+                    synchronized(vm.gyroLock) {
+                        if (vm.gyroCollecting) {
+                            if (vm.gyroCalStartNs == 0L) vm.gyroCalStartNs = tsNs
+                            vm.gyroCalSum += rawOmega
+                            vm.gyroCalCount++
+                            if (tsNs - vm.gyroCalStartNs >= 3_000_000_000L && vm.gyroCalCount > 20) {
+                                vm.gyroEstBias = vm.gyroCalSum / vm.gyroCalCount.toDouble()
+                                vm.gyroCollecting = false
+                                vm.gyroRawInt.reset()
+                                vm.gyroCalInt.reset()
+                                vm.gyroStartTsNs = tsNs
                             }
                         }
-                        val prev = gyroRuntime.lastTsNs
-                        gyroRuntime.lastTsNs = tsNs
-                        if (gyroRuntime.startTsNs == 0L) gyroRuntime.startTsNs = tsNs
+                        val prev = vm.gyroLastTsNs
+                        vm.gyroLastTsNs = tsNs
+                        if (vm.gyroStartTsNs == 0L) vm.gyroStartTsNs = tsNs
                         if (prev > 0L && tsNs > prev) {
                             val dt = ((tsNs - prev) * 1e-9).coerceIn(0.0, 0.05)
-                            val rR = gyroRawInt.step(rawOmega, dt)
-                            val rC = gyroCalInt.step(rawOmega - gyroRuntime.estBias, dt)
-                            if (tsNs - gyroRuntime.lastEmitNs >= 25_000_000L) {
-                                gyroRuntime.lastEmitNs = tsNs
-                                gyroStateFlow.value = GyroBiasLabState(
+                            val rR = vm.gyroRawInt.step(rawOmega, dt)
+                            val rC = vm.gyroCalInt.step(rawOmega - vm.gyroEstBias, dt)
+                            if (tsNs - vm.gyroLastEmitNs >= 40_000_000L) {
+                                vm.gyroLastEmitNs = tsNs
+                                vm.gyroStateFlow.value = GyroBiasLabState(
                                     rRaw = rR,
                                     rCal = rC,
                                     rawDriftDeg = rR.log().norm() * 180.0 / PI,
                                     calDriftDeg = rC.log().norm() * 180.0 / PI,
-                                    elapsedSec = (tsNs - gyroRuntime.startTsNs) * 1e-9,
-                                    estimatedBias = gyroRuntime.estBias,
-                                    calibrating = gyroRuntime.collecting
+                                    elapsedSec = (tsNs - vm.gyroStartTsNs) * 1e-9,
+                                    estimatedBias = vm.gyroEstBias,
+                                    calibrating = vm.gyroCollecting
                                 )
                             }
                         }
@@ -248,43 +192,47 @@ fun Chapter3Screen(onBack: () -> Unit) {
                     sensorFlags.allanRecording &&
                     sensorFlags.allanChoice == AllanSensorChoice.GYRO
                 ) {
-                    synchronized(allanLock) {
-                        if (allanSamples.size < 60_000) {
-                            if (allanTiming.startNs == 0L) allanTiming.startNs = tsNs
-                            allanTiming.lastNs = tsNs
-                            allanSamples.add(rawOmega)
+                    synchronized(vm.allanLock) {
+                        if (vm.allanSamples.size < 60_000) {
+                            if (vm.allanStartNs == 0L) vm.allanStartNs = tsNs
+                            vm.allanLastNs = tsNs
+                            vm.allanSamples.add(rawOmega)
                         }
                     }
                 }
             },
             onMagSample = { tsNs, rawMag ->
                 if (sensorFlags.activeTab == Chapter3Tab.MAG_ELLIPSOID) {
-                    var updatedCloud: List<Vec3>? = null
-                    var shouldEmitLatest = false
-                    synchronized(magLock) {
-                        if (sensorFlags.magCapturing && magRawList.size < 1200) {
-                            // Spatial downsampling: keep points >= 2.2 uT apart for uniform 3D sphere coverage
-                            val last = magRawList.lastOrNull()
-                            if (last == null || (rawMag - last).norm() >= 2.2) {
-                                magRawList.add(rawMag)
-                                updatedCloud = ArrayList(magRawList)
+                    var snapshotCloud: List<Vec3>? = null
+                    var snapshotOctants = 0
+                    var shouldEmit = false
+                    synchronized(vm.magLock) {
+                        if (sensorFlags.magCapturing) {
+                            // O(1) spatial downsampling + incremental 8-octant bitmask
+                            vm.addMagSampleLocked(rawMag)
+                        }
+                        // Throttle snapshot copies & StateFlow emissions to ~15 Hz (eliminates O(N^2) churn)
+                        if (tsNs - vm.magLastEmitNs >= 65_000_000L) {
+                            vm.magLastEmitNs = tsNs
+                            shouldEmit = true
+                            if (vm.magCloudDirty) {
+                                snapshotCloud = ArrayList(vm.magRawList)
+                                snapshotOctants = Integer.bitCount(vm.magOctantMask)
+                                vm.magCloudDirty = false
                             }
                         }
-                        if (tsNs - magTiming.lastEmitNs >= 30_000_000L) {
-                            magTiming.lastEmitNs = tsNs
-                            shouldEmitLatest = true
-                        }
                     }
-                    if (updatedCloud != null) {
-                        val cloud = updatedCloud!!
-                        val octants = MagnetometerCalibrator.countOccupiedOctants(cloud)
-                        magUiFlow.value = magUiFlow.value.copy(
-                            cloud = cloud,
-                            octants = octants,
-                            latest = if (shouldEmitLatest) rawMag else magUiFlow.value.latest
-                        )
-                    } else if (shouldEmitLatest) {
-                        magUiFlow.value = magUiFlow.value.copy(latest = rawMag)
+                    if (shouldEmit) {
+                        val cloud = snapshotCloud
+                        vm.magUiFlow.value = if (cloud != null) {
+                            vm.magUiFlow.value.copy(
+                                cloud = cloud,
+                                octants = snapshotOctants,
+                                latest = rawMag
+                            )
+                        } else {
+                            vm.magUiFlow.value.copy(latest = rawMag)
+                        }
                     }
                 }
             }
@@ -299,8 +247,8 @@ fun Chapter3Screen(onBack: () -> Unit) {
         sensorHub = sensorHub,
         enabled = isLabTab,
         onBeforeStart = {
-            synchronized(gyroLock) { gyroRuntime.lastTsNs = 0L }
-            synchronized(magLock) { magTiming.lastEmitNs = 0L }
+            synchronized(vm.gyroLock) { vm.gyroLastTsNs = 0L }
+            synchronized(vm.magLock) { vm.magLastEmitNs = 0L }
         }
     )
 
@@ -308,56 +256,40 @@ fun Chapter3Screen(onBack: () -> Unit) {
     LaunchedEffect(allanRecording, activeTab) {
         while (allanRecording && activeTab == Chapter3Tab.ALLAN_DEV) {
             delay(1500)
-            val (copy, rateHz) = synchronized(allanLock) {
-                val n = allanSamples.size
-                val dtTotal = ((allanTiming.lastNs - allanTiming.startNs) * 1e-9).coerceAtLeast(1e-3)
-                val fs = if (n > 5) (n - 1) / dtTotal else 0.0
-                ArrayList(allanSamples) to fs
-            }
-            allanCountUi = copy.size
-            if (copy.size >= 40 && rateHz > 1.0) {
-                allanAnalysis = withContext(Dispatchers.Default) {
-                    AllanVarianceCalculator.compute(copy, sampleRateHz = rateHz)
-                }
-            }
+            vm.evaluateAllanAsync(minSamples = 40)
         }
     }
 
     fun resetGyroBiasLab() {
-        synchronized(gyroLock) {
-            gyroRawInt.reset()
-            gyroCalInt.reset()
-            gyroRuntime.lastTsNs = 0L
-            gyroRuntime.startTsNs = 0L
-            gyroStateFlow.value = GyroBiasLabState(
-                estimatedBias = gyroRuntime.estBias,
+        synchronized(vm.gyroLock) {
+            vm.gyroRawInt.reset()
+            vm.gyroCalInt.reset()
+            vm.gyroLastTsNs = 0L
+            vm.gyroStartTsNs = 0L
+            vm.gyroStateFlow.value = GyroBiasLabState(
+                estimatedBias = vm.gyroEstBias,
                 androidBias = sensorHub.androidGyroBias
             )
         }
     }
 
     fun startGyroBiasCalibration() {
-        synchronized(gyroLock) {
-            gyroRuntime.calSum = Vec3.ZERO
-            gyroRuntime.calCount = 0
-            gyroRuntime.calStartNs = 0L
-            gyroRuntime.collecting = true
-            gyroStateFlow.value = gyroStateFlow.value.copy(calibrating = true)
+        synchronized(vm.gyroLock) {
+            vm.gyroCalSum = Vec3.ZERO
+            vm.gyroCalCount = 0
+            vm.gyroCalStartNs = 0L
+            vm.gyroCollecting = true
+            vm.gyroStateFlow.value = vm.gyroStateFlow.value.copy(calibrating = true)
         }
     }
 
     fun clearMagCloud() {
-        synchronized(magLock) { magRawList.clear() }
-        magUiFlow.value = magUiFlow.value.copy(cloud = emptyList(), octants = 0)
-        magCalibration = null
+        vm.clearMagCloud()
         magCloudView = MagCloudView.RAW
     }
 
     fun fitMagEllipsoid() {
-        val pts = synchronized(magLock) { ArrayList(magRawList) }
-        val result = MagnetometerCalibrator.fit(pts)
-        magCalibration = result
-        if (result != null) {
+        vm.fitMagEllipsoidAsync {
             magCloudView = MagCloudView.CALIBRATED
         }
     }
@@ -365,13 +297,7 @@ fun Chapter3Screen(onBack: () -> Unit) {
     fun clearAllan() {
         allanRecording = false
         sensorFlags.allanRecording = false
-        synchronized(allanLock) {
-            allanSamples.clear()
-            allanTiming.startNs = 0L
-            allanTiming.lastNs = 0L
-        }
-        allanCountUi = 0
-        allanAnalysis = null
+        vm.clearAllan()
     }
 
     Scaffold(
@@ -461,100 +387,99 @@ fun Chapter3Screen(onBack: () -> Unit) {
                 }
             }
 
-            when (activeTab) {
-                Chapter3Tab.READ -> {
-                    TextbookReaderView(
-                        chapter = CHAPTER_3_TEXTBOOK,
-                        onOpenLab = { key ->
-                            when (key) {
-                                "mag_ellipsoid" -> activeTab = Chapter3Tab.MAG_ELLIPSOID
-                                "gyro_bias" -> {
-                                    resetGyroBiasLab()
-                                    activeTab = Chapter3Tab.GYRO_BIAS
-                                }
-                                "allan_dev" -> activeTab = Chapter3Tab.ALLAN_DEV
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                TextbookReaderView(
+                    chapter = CHAPTER_3_TEXTBOOK,
+                    onOpenLab = { key ->
+                        when (key) {
+                            "mag_ellipsoid" -> activeTab = Chapter3Tab.MAG_ELLIPSOID
+                            "gyro_bias" -> {
+                                resetGyroBiasLab()
+                                activeTab = Chapter3Tab.GYRO_BIAS
                             }
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
+                            "allan_dev" -> activeTab = Chapter3Tab.ALLAN_DEV
+                        }
+                    },
+                    visible = activeTab == Chapter3Tab.READ,
+                    modifier = Modifier.fillMaxSize()
+                )
 
-                Chapter3Tab.MAG_ELLIPSOID -> {
-                    Column(modifier = Modifier.weight(1f)) {
-                        if (!sensorHub.hasMag) {
-                            SensorAvailabilityBanner(
-                                message = "No magnetometer detected on this device — ellipsoid calibration requires a 3-axis magnetometer.",
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                when (activeTab) {
+                    Chapter3Tab.READ -> Unit
+
+                    Chapter3Tab.MAG_ELLIPSOID -> {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            if (!sensorHub.hasMag) {
+                                SensorAvailabilityBanner(
+                                    message = "No magnetometer detected on this device — ellipsoid calibration requires a 3-axis magnetometer.",
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                                )
+                            }
+                            MagEllipsoidLabView(
+                                renderer = magRenderer,
+                                rawSamples = magUi.cloud,
+                                latestRaw = magUi.latest,
+                                octants = magUi.octants,
+                                capturing = magCapturing,
+                                fitting = magUi.fitting,
+                                cloudView = magCloudView,
+                                calibration = magUi.calibration,
+                                androidBias = sensorHub.androidMagBias,
+                                onToggleCapture = {
+                                    magCapturing = !magCapturing
+                                    sensorFlags.magCapturing = magCapturing
+                                },
+                                onSelectView = { magCloudView = it },
+                                onFit = { fitMagEllipsoid() },
+                                onClear = { clearMagCloud() },
+                                modifier = Modifier.weight(1f)
                             )
                         }
-                        MagEllipsoidLabView(
-                            renderer = magRenderer,
-                            rawSamples = magUi.cloud,
-                            latestRaw = magUi.latest,
-                            octants = magUi.octants,
-                            capturing = magCapturing,
-                            cloudView = magCloudView,
-                            calibration = magCalibration,
-                            androidBias = sensorHub.androidMagBias,
-                            onToggleCapture = {
-                                magCapturing = !magCapturing
-                                sensorFlags.magCapturing = magCapturing
-                            },
-                            onSelectView = { magCloudView = it },
-                            onFit = { fitMagEllipsoid() },
-                            onClear = { clearMagCloud() },
-                            modifier = Modifier.weight(1f)
+                    }
+
+                    Chapter3Tab.GYRO_BIAS -> {
+                        GyroBiasLabView(
+                            renderer = gyroRenderer,
+                            state = gyroState.copy(androidBias = sensorHub.androidGyroBias),
+                            overlay = gyroOverlay,
+                            onToggleOverlay = { gyroOverlay = it },
+                            onZeroBoth = { resetGyroBiasLab() },
+                            onCalibrate3s = { startGyroBiasCalibration() },
+                            modifier = Modifier.fillMaxSize()
                         )
                     }
-                }
 
-                Chapter3Tab.GYRO_BIAS -> {
-                    GyroBiasLabView(
-                        renderer = gyroRenderer,
-                        state = gyroState.copy(androidBias = sensorHub.androidGyroBias),
-                        overlay = gyroOverlay,
-                        onToggleOverlay = { gyroOverlay = it },
-                        onZeroBoth = { resetGyroBiasLab() },
-                        onCalibrate3s = { startGyroBiasCalibration() },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                Chapter3Tab.ALLAN_DEV -> {
-                    AllanDevLabView(
-                        choice = allanChoice,
-                        recording = allanRecording,
-                        sampleCount = allanCountUi,
-                        analysis = allanAnalysis,
-                        onSelectChoice = { newChoice ->
-                            clearAllan()
-                            allanChoice = newChoice
-                            sensorFlags.allanChoice = newChoice
-                        },
-                        onToggleRecord = {
-                            if (allanRecording) {
-                                allanRecording = false
-                                sensorFlags.allanRecording = false
-                                // Trigger final immediate evaluation on stop
-                                val (copy, rateHz) = synchronized(allanLock) {
-                                    val n = allanSamples.size
-                                    val dtTotal = ((allanTiming.lastNs - allanTiming.startNs) * 1e-9).coerceAtLeast(1e-3)
-                                    val fs = if (n > 5) (n - 1) / dtTotal else 0.0
-                                    ArrayList(allanSamples) to fs
-                                }
-                                allanCountUi = copy.size
-                                if (copy.size >= 30 && rateHz > 1.0) {
-                                    allanAnalysis = AllanVarianceCalculator.compute(copy, sampleRateHz = rateHz)
-                                }
-                            } else {
+                    Chapter3Tab.ALLAN_DEV -> {
+                        AllanDevLabView(
+                            choice = allanChoice,
+                            recording = allanRecording,
+                            sampleCount = allanUi.sampleCount,
+                            analysis = allanUi.analysis,
+                            onSelectChoice = { newChoice ->
                                 clearAllan()
-                                allanRecording = true
-                                sensorFlags.allanRecording = true
-                            }
-                        },
-                        onClear = { clearAllan() },
-                        modifier = Modifier.weight(1f)
-                    )
+                                allanChoice = newChoice
+                                sensorFlags.allanChoice = newChoice
+                            },
+                            onToggleRecord = {
+                                if (allanRecording) {
+                                    allanRecording = false
+                                    sensorFlags.allanRecording = false
+                                    // Trigger final off-main-thread evaluation on stop
+                                    vm.evaluateAllanAsync(minSamples = 30)
+                                } else {
+                                    clearAllan()
+                                    allanRecording = true
+                                    sensorFlags.allanRecording = true
+                                }
+                            },
+                            onClear = { clearAllan() },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 }
             }
         }
@@ -568,6 +493,7 @@ private fun MagEllipsoidLabView(
     latestRaw: Vec3,
     octants: Int,
     capturing: Boolean,
+    fitting: Boolean,
     cloudView: MagCloudView,
     calibration: MagnetometerCalibrationResult?,
     androidBias: Vec3,
@@ -610,14 +536,14 @@ private fun MagEllipsoidLabView(
 
     Column(
         modifier = modifier
-            .verticalScroll(rememberScrollState())
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        // Pinned 3D OpenGL ES 3.0 Viewport (outside scroll to prevent SurfaceView clip bleed)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(290.dp)
+                .height(255.dp)
                 .clip(RoundedCornerShape(16.dp))
                 .border(1.dp, LabColors.Border, RoundedCornerShape(16.dp))
         ) {
@@ -686,103 +612,110 @@ private fun MagEllipsoidLabView(
             }
         }
 
-        LatexFormulaCard(
-            latex = """\mathbf{B}_{\text{cal}} = A_{\text{soft}}\!\left(\tilde{\mathbf{B}}_{\text{raw}} - \mathbf{b}_{\text{hard}}\right), \quad A_{\text{soft}} = B_0(Q/\kappa)^{1/2}""",
-            accentHex = "#C084FC"
-        )
-
-        // Capture & Calibration Controls
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .background(LabColors.Surface, RoundedCornerShape(14.dp))
-                .border(1.dp, LabColors.Border, RoundedCornerShape(14.dp))
-                .padding(14.dp),
+                .weight(1f)
+                .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = onToggleCapture,
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (capturing) LabColors.Danger else LabColors.Accent,
-                        contentColor = LabColors.Background
-                    )
-                ) {
-                    Text(if (capturing) "Stop Capture" else "Start Figure-8", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                }
-                Button(
-                    onClick = onFit,
-                    enabled = rawSamples.size >= 12,
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = LabColors.Mag,
-                        contentColor = LabColors.Background
-                    )
-                ) {
-                    Text("Fit Ellipsoid", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                }
-                OutlinedButton(
-                    onClick = onClear,
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Text("Clear", fontSize = 12.sp, color = LabColors.TextSecondary)
-                }
-            }
+            LatexFormulaCard(
+                latex = """\mathbf{B}_{\text{cal}} = A_{\text{soft}}\!\left(\tilde{\mathbf{B}}_{\text{raw}} - \mathbf{b}_{\text{hard}}\right), \quad A_{\text{soft}} = B_0(Q/\kappa)^{1/2}""",
+                accentHex = "#C084FC"
+            )
 
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                StatItem("Points", "${rawSamples.size}", LabColors.TextPrimary)
-                StatItem("Raw σ(‖B‖)", calibration?.let { "${"%.2f".format(it.rawNormStd)} μT" } ?: "—", LabColors.Mag)
-                StatItem("Cal σ(‖B‖)", calibration?.let { "${"%.2f".format(it.calNormStd)} μT" } ?: "—", LabColors.Success)
-                StatItem("B₀", calibration?.let { "${"%.1f".format(it.referenceFieldNorm)} μT" } ?: "—", LabColors.Gyro)
-            }
+            // Capture & Calibration Controls
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(LabColors.Surface, RoundedCornerShape(14.dp))
+                    .border(1.dp, LabColors.Border, RoundedCornerShape(14.dp))
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = onToggleCapture,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (capturing) LabColors.Danger else LabColors.Accent,
+                            contentColor = LabColors.Background
+                        )
+                    ) {
+                        Text(if (capturing) "Stop Capture" else "Start Figure-8", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Button(
+                        onClick = onFit,
+                        enabled = rawSamples.size >= 12 && !fitting,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = LabColors.Mag,
+                            contentColor = LabColors.Background
+                        )
+                    ) {
+                        Text(if (fitting) "Fitting..." else "Fit Ellipsoid", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = onClear,
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text("Clear", fontSize = 12.sp, color = LabColors.TextSecondary)
+                    }
+                }
 
-            if (calibration != null) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(LabColors.Background, RoundedCornerShape(10.dp))
-                        .border(1.dp, LabColors.Border, RoundedCornerShape(10.dp))
-                        .padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    StatItem("Points", "${rawSamples.size}", LabColors.TextPrimary)
+                    StatItem("Raw σ(‖B‖)", calibration?.let { "${"%.2f".format(it.rawNormStd)} μT" } ?: "—", LabColors.Mag)
+                    StatItem("Cal σ(‖B‖)", calibration?.let { "${"%.2f".format(it.calNormStd)} μT" } ?: "—", LabColors.Success)
+                    StatItem("B₀", calibration?.let { "${"%.1f".format(it.referenceFieldNorm)} μT" } ?: "—", LabColors.Gyro)
+                }
+
+                if (calibration != null) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(LabColors.Background, RoundedCornerShape(10.dp))
+                            .border(1.dp, LabColors.Border, RoundedCornerShape(10.dp))
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = if (calibration.isFullEllipsoid) "Fit: Full 9-Param Ellipsoid (Hard + Soft Iron)" else "Fit: 4-Param Sphere Fallback (wave in 3D for Soft Iron)",
+                            color = if (calibration.isFullEllipsoid) LabColors.Success else LabColors.Accel,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "b_hard (ours) = (${"%+.1f".format(calibration.hardIronBias.x)}, ${"%+.1f".format(calibration.hardIronBias.y)}, ${"%+.1f".format(calibration.hardIronBias.z)}) μT",
+                            color = LabColors.Gyro,
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace
+                        )
+                        Text(
+                            text = "b_hard (OS)   = (${"%+.1f".format(androidBias.x)}, ${"%+.1f".format(androidBias.y)}, ${"%+.1f".format(androidBias.z)}) μT",
+                            color = LabColors.TextSecondary,
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace
+                        )
+                        Text(
+                            text = "Semi-axes = (${"%.1f".format(calibration.semiAxes.x)}, ${"%.1f".format(calibration.semiAxes.y)}, ${"%.1f".format(calibration.semiAxes.z)}) μT • ratio ${"%.2f".format(calibration.conditionRatio)}",
+                            color = LabColors.TextSecondary,
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+                } else {
                     Text(
-                        text = if (calibration.isFullEllipsoid) "Fit: Full 9-Param Ellipsoid (Hard + Soft Iron)" else "Fit: 4-Param Sphere Fallback (wave in 3D for Soft Iron)",
-                        color = if (calibration.isFullEllipsoid) LabColors.Success else LabColors.Accel,
+                        text = "Tap Start Figure-8 and slowly rotate the phone around all 3 axes until 7/8 or 8/8 octants fill, then tap Fit Ellipsoid.",
+                        color = LabColors.TextSecondary,
                         fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = "b_hard (ours) = (${"%+.1f".format(calibration.hardIronBias.x)}, ${"%+.1f".format(calibration.hardIronBias.y)}, ${"%+.1f".format(calibration.hardIronBias.z)}) μT",
-                        color = LabColors.Gyro,
-                        fontSize = 11.sp,
-                        fontFamily = FontFamily.Monospace
-                    )
-                    Text(
-                        text = "b_hard (OS)   = (${"%+.1f".format(androidBias.x)}, ${"%+.1f".format(androidBias.y)}, ${"%+.1f".format(androidBias.z)}) μT",
-                        color = LabColors.TextSecondary,
-                        fontSize = 11.sp,
-                        fontFamily = FontFamily.Monospace
-                    )
-                    Text(
-                        text = "Semi-axes = (${"%.1f".format(calibration.semiAxes.x)}, ${"%.1f".format(calibration.semiAxes.y)}, ${"%.1f".format(calibration.semiAxes.z)}) μT • ratio ${"%.2f".format(calibration.conditionRatio)}",
-                        color = LabColors.TextSecondary,
-                        fontSize = 11.sp,
-                        fontFamily = FontFamily.Monospace
+                        lineHeight = 16.sp
                     )
                 }
-            } else {
-                Text(
-                    text = "Tap Start Figure-8 and slowly rotate the phone around all 3 axes until 7/8 or 8/8 octants fill, then tap Fit Ellipsoid.",
-                    color = LabColors.TextSecondary,
-                    fontSize = 11.5.sp,
-                    lineHeight = 16.sp
-                )
             }
+            Spacer(modifier = Modifier.height(14.dp))
         }
-        Spacer(modifier = Modifier.height(14.dp))
     }
 }
 
@@ -820,14 +753,14 @@ private fun GyroBiasLabView(
 
     Column(
         modifier = modifier
-            .verticalScroll(rememberScrollState())
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        // Pinned 3D OpenGL ES 3.0 Viewport (outside scroll to prevent SurfaceView clip bleed)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(275.dp)
+                .height(255.dp)
                 .clip(RoundedCornerShape(16.dp))
                 .border(1.dp, LabColors.Border, RoundedCornerShape(16.dp))
         ) {
@@ -860,73 +793,80 @@ private fun GyroBiasLabView(
             }
         }
 
-        LatexFormulaCard(
-            latex = """\delta\theta(t) = b_g\,t + \int_0^t \eta_g(s)\,ds, \qquad \tilde{\boldsymbol{\omega}}_B - \hat{\mathbf{b}}_g \approx \boldsymbol{\omega}_B + \boldsymbol{\eta}_g""",
-            accentHex = "#22D3EE"
-        )
-
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .background(LabColors.Surface, RoundedCornerShape(14.dp))
-                .border(1.dp, LabColors.Border, RoundedCornerShape(14.dp))
-                .padding(14.dp),
+                .weight(1f)
+                .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                StatItem("Cal Drift", "${"%.2f".format(state.calDriftDeg)}°", LabColors.Success)
-                StatItem("Raw Drift", "${"%.2f".format(state.rawDriftDeg)}°", LabColors.Accel)
-                StatItem("Elapsed", "${"%.1f".format(state.elapsedSec)} s", LabColors.TextPrimary)
-            }
-
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = onCalibrate3s,
-                    enabled = !state.calibrating,
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = LabColors.Accent, contentColor = LabColors.Background)
-                ) {
-                    Text(if (state.calibrating) "Hold Flat (3s)..." else "Calibrate Bias (3s)", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                }
-                OutlinedButton(
-                    onClick = onZeroBoth,
-                    modifier = Modifier.weight(0.8f),
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Text("Zero Both", fontSize = 12.sp, color = LabColors.Accent)
-                }
-            }
+            LatexFormulaCard(
+                latex = """\delta\theta(t) = b_g\,t + \int_0^t \eta_g(s)\,ds, \qquad \tilde{\boldsymbol{\omega}}_B - \hat{\mathbf{b}}_g \approx \boldsymbol{\omega}_B + \boldsymbol{\eta}_g""",
+                accentHex = "#22D3EE"
+            )
 
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(LabColors.Background, RoundedCornerShape(10.dp))
-                    .border(1.dp, LabColors.Border, RoundedCornerShape(10.dp))
-                    .padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                    .background(LabColors.Surface, RoundedCornerShape(14.dp))
+                    .border(1.dp, LabColors.Border, RoundedCornerShape(14.dp))
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(
-                    text = "b_g (ours) = (${"%+.5f".format(state.estimatedBias.x)}, ${"%+.5f".format(state.estimatedBias.y)}, ${"%+.5f".format(state.estimatedBias.z)}) rad/s",
-                    color = LabColors.Accent,
-                    fontSize = 11.sp,
-                    fontFamily = FontFamily.Monospace
-                )
-                Text(
-                    text = "b_g (OS)   = (${"%+.5f".format(state.androidBias.x)}, ${"%+.5f".format(state.androidBias.y)}, ${"%+.5f".format(state.androidBias.z)}) rad/s",
-                    color = LabColors.TextSecondary,
-                    fontSize = 11.sp,
-                    fontFamily = FontFamily.Monospace
-                )
-                Text(
-                    text = "Set the phone flat on a desk, tap Calibrate Bias (3s), and watch the raw uncalibrated rig drift linearly O(t) while the compensated rig holds steady.",
-                    color = LabColors.TextSecondary,
-                    fontSize = 11.sp,
-                    lineHeight = 15.sp
-                )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    StatItem("Cal Drift", "${"%.2f".format(state.calDriftDeg)}°", LabColors.Success)
+                    StatItem("Raw Drift", "${"%.2f".format(state.rawDriftDeg)}°", LabColors.Accel)
+                    StatItem("Elapsed", "${"%.1f".format(state.elapsedSec)} s", LabColors.TextPrimary)
+                }
+
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = onCalibrate3s,
+                        enabled = !state.calibrating,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = LabColors.Accent, contentColor = LabColors.Background)
+                    ) {
+                        Text(if (state.calibrating) "Hold Flat (3s)..." else "Calibrate Bias (3s)", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = onZeroBoth,
+                        modifier = Modifier.weight(0.8f),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text("Zero Both", fontSize = 12.sp, color = LabColors.Accent)
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(LabColors.Background, RoundedCornerShape(10.dp))
+                        .border(1.dp, LabColors.Border, RoundedCornerShape(10.dp))
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "b_g (ours) = (${"%+.5f".format(state.estimatedBias.x)}, ${"%+.5f".format(state.estimatedBias.y)}, ${"%+.5f".format(state.estimatedBias.z)}) rad/s",
+                        color = LabColors.Accent,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                    Text(
+                        text = "b_g (OS)   = (${"%+.5f".format(state.androidBias.x)}, ${"%+.5f".format(state.androidBias.y)}, ${"%+.5f".format(state.androidBias.z)}) rad/s",
+                        color = LabColors.TextSecondary,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                    Text(
+                        text = "Set the phone flat on a desk, tap Calibrate Bias (3s), and watch the raw uncalibrated rig drift linearly O(t) while the compensated rig holds steady.",
+                        color = LabColors.TextSecondary,
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp
+                    )
+                }
             }
+            Spacer(modifier = Modifier.height(14.dp))
         }
-        Spacer(modifier = Modifier.height(14.dp))
     }
 }
 

@@ -35,11 +35,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,24 +52,22 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.robotics.textbook.gl.GlSceneRenderer
 import com.robotics.textbook.gl.SceneBody
 import com.robotics.textbook.gl.SceneState
 import com.robotics.textbook.gl.SceneTrail
 import com.robotics.textbook.gl.SceneVector
 import com.robotics.textbook.gl.Viewport3D
-import com.robotics.textbook.math.Chapter2ManifoldEngine
 import com.robotics.textbook.math.ManifoldLabState
 import com.robotics.textbook.math.SO3
 import com.robotics.textbook.math.Vec3
 import com.robotics.textbook.sensors.BindSensorHubToLifecycle
 import com.robotics.textbook.sensors.ImuSensorChannel
 import com.robotics.textbook.sensors.ImuSensorHub
-import com.robotics.textbook.sensors.Vec3RingBuffer
 import com.robotics.textbook.ui.components.LatexFormulaCard
 import com.robotics.textbook.ui.components.TextbookReaderView
 import com.robotics.textbook.ui.theme.LabColors
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlin.math.PI
 import kotlin.math.roundToInt
 
@@ -83,41 +83,31 @@ private enum class CompareLayout(val label: String) {
     OVERLAY("Overlay")
 }
 
-private data class BiasCalUiState(
-    val calibrating: Boolean = false,
-    val sampleCount: Int = 0
-)
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun Chapter2Screen(onBack: () -> Unit) {
+fun Chapter2Screen(
+    onBack: () -> Unit,
+    vm: Chapter2LabViewModel = viewModel()
+) {
     val context = LocalContext.current
     val renderer = remember { GlSceneRenderer() }
-    val engine = remember { Chapter2ManifoldEngine() }
-    val phiTrailBuffer = remember { Vec3RingBuffer(240) }
+    val engine = vm.engine
+    val phiTrailBuffer = vm.phiTrailBuffer
 
-    val labStateFlow = remember { MutableStateFlow(ManifoldLabState()) }
-    val labState by labStateFlow.collectAsState()
+    val labState by vm.labStateFlow.collectAsState()
 
-    var activeTab by remember { mutableStateOf(Chapter2Tab.READ) }
-    var layout by remember { mutableStateOf(CompareLayout.SIDE_BY_SIDE) }
+    var activeTab by rememberSaveable { mutableStateOf(Chapter2Tab.READ) }
+    var layout by rememberSaveable { mutableStateOf(CompareLayout.SIDE_BY_SIDE) }
     var paused by remember { mutableStateOf(false) }
-    var decimationSlider by remember { mutableFloatStateOf(20f) }
+    var decimationSlider by rememberSaveable { mutableFloatStateOf(20f) }
 
-    val biasCalFlow = remember { MutableStateFlow(BiasCalUiState()) }
-    val biasCalUi by biasCalFlow.collectAsState()
+    val biasCalUi by vm.biasCalFlow.collectAsState()
     val calibratingBias = biasCalUi.calibrating
     val biasCount = biasCalUi.sampleCount
 
-    val highRateHolder = remember {
-        object {
-            var lastTsNs: Long = 0L
-            var lastUiEmitNs: Long = 0L
-            var lastTrailEmitNs: Long = 0L
-            var collectingBias: Boolean = false
-            var biasSum: Vec3 = Vec3.ZERO
-            var biasSamples: Int = 0
-            var biasStartNs: Long = 0L
+    LaunchedEffect(decimationSlider) {
+        synchronized(engine) {
+            engine.decimationFactor = decimationSlider.roundToInt().coerceAtLeast(1)
         }
     }
 
@@ -129,34 +119,34 @@ fun Chapter2Screen(onBack: () -> Unit) {
             recordHistory = false,
             onGyroSample = { tsNs, rawOmega ->
                 synchronized(engine) {
-                    if (highRateHolder.collectingBias) {
-                        if (highRateHolder.biasStartNs == 0L) highRateHolder.biasStartNs = tsNs
-                        highRateHolder.biasSum += rawOmega
-                        highRateHolder.biasSamples++
-                        if (tsNs - highRateHolder.biasStartNs >= 1_000_000_000L && highRateHolder.biasSamples > 10) {
-                            engine.gyroBias = highRateHolder.biasSum / highRateHolder.biasSamples.toDouble()
-                            highRateHolder.collectingBias = false
-                            biasCalFlow.value = BiasCalUiState(
+                    if (vm.collectingBias) {
+                        if (vm.biasStartNs == 0L) vm.biasStartNs = tsNs
+                        vm.biasSum += rawOmega
+                        vm.biasSamples++
+                        if (tsNs - vm.biasStartNs >= 1_000_000_000L && vm.biasSamples > 10) {
+                            engine.gyroBias = vm.biasSum / vm.biasSamples.toDouble()
+                            vm.collectingBias = false
+                            vm.biasCalFlow.value = BiasCalUiState(
                                 calibrating = false,
-                                sampleCount = highRateHolder.biasSamples
+                                sampleCount = vm.biasSamples
                             )
                         }
                     }
 
-                    val prev = highRateHolder.lastTsNs
-                    highRateHolder.lastTsNs = tsNs
+                    val prev = vm.lastTsNs
+                    vm.lastTsNs = tsNs
                     if (prev > 0L && tsNs > prev) {
                         val dtSec = ((tsNs - prev) * 1e-9).coerceIn(0.0, 0.05)
                         val updated = engine.step(rawOmega, dtSec)
 
-                        if (tsNs - highRateHolder.lastTrailEmitNs >= 25_000_000L) {
-                            highRateHolder.lastTrailEmitNs = tsNs
+                        if (tsNs - vm.lastTrailEmitNs >= 25_000_000L) {
+                            vm.lastTrailEmitNs = tsNs
                             phiTrailBuffer.add(updated.phiLog / PI)
                         }
 
-                        if (tsNs - highRateHolder.lastUiEmitNs >= 20_000_000L) {
-                            highRateHolder.lastUiEmitNs = tsNs
-                            labStateFlow.value = updated
+                        if (tsNs - vm.lastUiEmitNs >= 40_000_000L) {
+                            vm.lastUiEmitNs = tsNs
+                            vm.labStateFlow.value = updated
                         }
                     }
                 }
@@ -170,18 +160,18 @@ fun Chapter2Screen(onBack: () -> Unit) {
         synchronized(engine) {
             engine.reset()
             phiTrailBuffer.clear()
-            highRateHolder.lastTsNs = 0L
-            labStateFlow.value = ManifoldLabState(gyroBias = engine.gyroBias)
+            vm.lastTsNs = 0L
+            vm.labStateFlow.value = ManifoldLabState(gyroBias = engine.gyroBias)
         }
     }
 
     fun startBiasCalibration() {
         synchronized(engine) {
-            highRateHolder.biasSum = Vec3.ZERO
-            highRateHolder.biasSamples = 0
-            highRateHolder.biasStartNs = 0L
-            highRateHolder.collectingBias = true
-            biasCalFlow.value = BiasCalUiState(calibrating = true, sampleCount = 0)
+            vm.biasSum = Vec3.ZERO
+            vm.biasSamples = 0
+            vm.biasStartNs = 0L
+            vm.collectingBias = true
+            vm.biasCalFlow.value = BiasCalUiState(calibrating = true, sampleCount = 0)
         }
     }
 
@@ -192,7 +182,7 @@ fun Chapter2Screen(onBack: () -> Unit) {
         sensorHub = sensorHub,
         enabled = isLabTab,
         onBeforeStart = {
-            synchronized(engine) { highRateHolder.lastTsNs = 0L }
+            synchronized(engine) { vm.lastTsNs = 0L }
         }
     )
 
@@ -315,7 +305,7 @@ fun Chapter2Screen(onBack: () -> Unit) {
                             paused = !paused
                             sensorHub.paused = paused
                             if (!paused) {
-                                synchronized(engine) { highRateHolder.lastTsNs = 0L }
+                                synchronized(engine) { vm.lastTsNs = 0L }
                             }
                         }) {
                             Icon(
@@ -380,7 +370,11 @@ fun Chapter2Screen(onBack: () -> Unit) {
                 }
             }
 
-            if (activeTab == Chapter2Tab.READ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
                 TextbookReaderView(
                     chapter = CHAPTER_2_TEXTBOOK,
                     onOpenLab = { key ->
@@ -401,179 +395,189 @@ fun Chapter2Screen(onBack: () -> Unit) {
                             }
                         }
                     },
-                    modifier = Modifier.weight(1f)
+                    visible = activeTab == Chapter2Tab.READ,
+                    modifier = Modifier.fillMaxSize()
                 )
-            } else {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    // 3D OpenGL ES 3.0 Viewport
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(290.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .border(1.dp, LabColors.Border, RoundedCornerShape(16.dp))
-                    ) {
-                        Viewport3D(
-                            sceneState = sceneState,
-                            renderer = renderer,
-                            modifier = Modifier.fillMaxSize()
-                        )
 
-                        if (activeTab != Chapter2Tab.LIE_ALGEBRA_BALL) {
+                if (activeTab != Chapter2Tab.READ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        // Pinned 3D OpenGL ES 3.0 Viewport (outside scroll to prevent SurfaceView clip bleed)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(255.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .border(1.dp, LabColors.Border, RoundedCornerShape(16.dp))
+                        ) {
+                            Viewport3D(
+                                sceneState = sceneState,
+                                renderer = renderer,
+                                modifier = Modifier.fillMaxSize()
+                            )
+
+                            if (activeTab != Chapter2Tab.LIE_ALGEBRA_BALL) {
+                                Row(
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .padding(10.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(LabColors.Surface.copy(alpha = 0.85f))
+                                        .border(1.dp, LabColors.Border, RoundedCornerShape(10.dp))
+                                        .padding(3.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    CompareLayout.entries.forEach { lay ->
+                                        val selected = layout == lay
+                                        Text(
+                                            text = lay.label,
+                                            color = if (selected) LabColors.Background else LabColors.TextSecondary,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(7.dp))
+                                                .background(if (selected) LabColors.Accent else Color.Transparent)
+                                                .clickable { layout = lay }
+                                                .padding(horizontal = 9.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                            } else {
+                                Text(
+                                    text = "Sphere radius = π rad (180°)",
+                                    color = LabColors.TextSecondary,
+                                    fontSize = 11.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .padding(10.dp)
+                                        .background(LabColors.Surface.copy(alpha = 0.85f), RoundedCornerShape(8.dp))
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+
+                            if (activeTab == Chapter2Tab.EULER_VS_SO3 && labState.nearGimbalLock) {
+                                Text(
+                                    text = "GIMBAL LOCK! sec(θ) = ${"%.1f".format(labState.secPitch)}×",
+                                    color = LabColors.TextPrimary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Monospace,
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(10.dp)
+                                        .background(LabColors.Danger.copy(alpha = 0.9f), RoundedCornerShape(8.dp))
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+
                             Row(
                                 modifier = Modifier
-                                    .align(Alignment.TopStart)
+                                    .align(Alignment.BottomStart)
                                     .padding(10.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(LabColors.Surface.copy(alpha = 0.85f))
-                                    .border(1.dp, LabColors.Border, RoundedCornerShape(10.dp))
-                                    .padding(3.dp),
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                    .background(LabColors.Background.copy(alpha = 0.78f), RoundedCornerShape(8.dp))
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                CompareLayout.entries.forEach { lay ->
-                                    val selected = layout == lay
+                                when (activeTab) {
+                                    Chapter2Tab.EULER_VS_SO3 -> {
+                                        Text("■ SO(3) Exp", color = LabColors.Accent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                                        Text("■ Euler ZYX", color = if (labState.nearGimbalLock) LabColors.Danger else LabColors.Accel, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    Chapter2Tab.LIE_ALGEBRA_BALL -> {
+                                        Text("→ φ = log(R)", color = LabColors.Gyro, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                                        Text("→ φ̇ = Jr⁻¹ω", color = LabColors.Accel, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    Chapter2Tab.CONING_DT -> {
+                                        Text("■ Full-Rate SO(3)", color = LabColors.Accent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                                        Text("■ Coarse Δt SO(3)", color = LabColors.Mag, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    Chapter2Tab.READ -> Unit
+                                }
+                            }
+                        }
+
+                        // Scrollable Equation Strip + Telemetry & Interactive Controls below pinned 3D viewport
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            // Live Offline LaTeX Equation Strip
+                            LatexFormulaCard(latex = activeFormula, accentHex = activeColorHex)
+
+                            // Mode-specific Telemetry & Interactive Controls Card
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(LabColors.Surface, RoundedCornerShape(14.dp))
+                                    .border(1.dp, LabColors.Border, RoundedCornerShape(14.dp))
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                when (activeTab) {
+                                    Chapter2Tab.EULER_VS_SO3 -> EulerComparisonPanel(labState)
+                                    Chapter2Tab.LIE_ALGEBRA_BALL -> LieAlgebraBallPanel(labState)
+                                    Chapter2Tab.CONING_DT -> ConingDecimationPanel(
+                                        state = labState,
+                                        gyroHz = sensorSnapshot.gyroHz,
+                                        decimation = decimationSlider,
+                                        onDecimationChange = { newVal ->
+                                            decimationSlider = newVal
+                                            synchronized(engine) {
+                                                engine.decimationFactor = newVal.roundToInt().coerceAtLeast(1)
+                                            }
+                                        }
+                                    )
+                                    Chapter2Tab.READ -> Unit
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = { resetIntegrators() },
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Text("Zero Pose (R = I)", fontSize = 12.sp, color = LabColors.Accent)
+                                    }
+                                    Button(
+                                        onClick = { startBiasCalibration() },
+                                        enabled = !calibratingBias,
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(10.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = LabColors.SurfaceVariant,
+                                            contentColor = LabColors.TextPrimary
+                                        )
+                                    ) {
+                                        Text(
+                                            text = if (calibratingBias) "Hold Still (1s)..." else "Zero Bias (1s)",
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                }
+
+                                if (biasCount > 0 || labState.gyroBias.norm() > 0.0) {
                                     Text(
-                                        text = lay.label,
-                                        color = if (selected) LabColors.Background else LabColors.TextSecondary,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(7.dp))
-                                            .background(if (selected) LabColors.Accent else Color.Transparent)
-                                            .clickable { layout = lay }
-                                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                                        text = "Active gyro bias b_g = (${"%+.4f".format(labState.gyroBias.x)}, ${"%+.4f".format(labState.gyroBias.y)}, ${"%+.4f".format(labState.gyroBias.z)}) rad/s",
+                                        color = LabColors.TextSecondary,
+                                        fontSize = 10.5.sp,
+                                        fontFamily = FontFamily.Monospace
                                     )
                                 }
                             }
-                        } else {
-                            Text(
-                                text = "Sphere radius = π rad (180°)",
-                                color = LabColors.TextSecondary,
-                                fontSize = 11.sp,
-                                fontFamily = FontFamily.Monospace,
-                                modifier = Modifier
-                                    .align(Alignment.TopStart)
-                                    .padding(10.dp)
-                                    .background(LabColors.Surface.copy(alpha = 0.85f), RoundedCornerShape(8.dp))
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
-                        }
 
-                        if (activeTab == Chapter2Tab.EULER_VS_SO3 && labState.nearGimbalLock) {
-                            Text(
-                                text = "GIMBAL LOCK! sec(θ) = ${"%.1f".format(labState.secPitch)}×",
-                                color = LabColors.TextPrimary,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                fontFamily = FontFamily.Monospace,
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(10.dp)
-                                    .background(LabColors.Danger.copy(alpha = 0.9f), RoundedCornerShape(8.dp))
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
-                        }
-
-                        Row(
-                            modifier = Modifier
-                                .align(Alignment.BottomStart)
-                                .padding(10.dp)
-                                .background(LabColors.Background.copy(alpha = 0.78f), RoundedCornerShape(8.dp))
-                                .padding(horizontal = 8.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            when (activeTab) {
-                                Chapter2Tab.EULER_VS_SO3 -> {
-                                    Text("■ SO(3) Exp", color = LabColors.Accent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
-                                    Text("■ Euler ZYX", color = if (labState.nearGimbalLock) LabColors.Danger else LabColors.Accel, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
-                                }
-                                Chapter2Tab.LIE_ALGEBRA_BALL -> {
-                                    Text("→ φ = log(R)", color = LabColors.Gyro, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
-                                    Text("→ φ̇ = Jr⁻¹ω", color = LabColors.Accel, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
-                                }
-                                Chapter2Tab.CONING_DT -> {
-                                    Text("■ Full-Rate SO(3)", color = LabColors.Accent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
-                                    Text("■ Coarse Δt SO(3)", color = LabColors.Mag, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
-                                }
-                                Chapter2Tab.READ -> Unit
-                            }
+                            Spacer(modifier = Modifier.height(14.dp))
                         }
                     }
-
-                    // Live Offline LaTeX Equation Strip
-                    LatexFormulaCard(latex = activeFormula, accentHex = activeColorHex)
-
-                    // Mode-specific Telemetry & Interactive Controls Card
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(LabColors.Surface, RoundedCornerShape(14.dp))
-                            .border(1.dp, LabColors.Border, RoundedCornerShape(14.dp))
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        when (activeTab) {
-                            Chapter2Tab.EULER_VS_SO3 -> EulerComparisonPanel(labState)
-                            Chapter2Tab.LIE_ALGEBRA_BALL -> LieAlgebraBallPanel(labState)
-                            Chapter2Tab.CONING_DT -> ConingDecimationPanel(
-                                state = labState,
-                                gyroHz = sensorSnapshot.gyroHz,
-                                decimation = decimationSlider,
-                                onDecimationChange = { newVal ->
-                                    decimationSlider = newVal
-                                    synchronized(engine) {
-                                        engine.decimationFactor = newVal.roundToInt().coerceAtLeast(1)
-                                    }
-                                }
-                            )
-                            Chapter2Tab.READ -> Unit
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = { resetIntegrators() },
-                                modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(10.dp)
-                            ) {
-                                Text("Zero Pose (R = I)", fontSize = 12.sp, color = LabColors.Accent)
-                            }
-                            Button(
-                                onClick = { startBiasCalibration() },
-                                enabled = !calibratingBias,
-                                modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(10.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = LabColors.SurfaceVariant,
-                                    contentColor = LabColors.TextPrimary
-                                )
-                            ) {
-                                Text(
-                                    text = if (calibratingBias) "Hold Still (1s)..." else "Zero Bias (1s)",
-                                    fontSize = 12.sp
-                                )
-                            }
-                        }
-
-                        if (biasCount > 0 || labState.gyroBias.norm() > 0.0) {
-                            Text(
-                                text = "Active gyro bias b_g = (${"%+.4f".format(labState.gyroBias.x)}, ${"%+.4f".format(labState.gyroBias.y)}, ${"%+.4f".format(labState.gyroBias.z)}) rad/s",
-                                color = LabColors.TextSecondary,
-                                fontSize = 10.5.sp,
-                                fontFamily = FontFamily.Monospace
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(14.dp))
                 }
             }
         }

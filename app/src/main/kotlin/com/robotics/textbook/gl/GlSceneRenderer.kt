@@ -40,7 +40,8 @@ data class SceneTrail(
     val r: Float,
     val g: Float,
     val b: Float,
-    val breakJumpThreshold: Double = 1.5
+    val breakJumpThreshold: Double = 1.5,
+    val fadeAlongTrail: Boolean = true
 )
 
 data class ScenePointCloud(
@@ -67,8 +68,9 @@ data class SceneState(
 /**
  * Reusable OpenGL ES 3.0 renderer for robotics 3D visualizations:
  * - Reference grid & unit sphere wireframe (S^2 / pi-ball)
- * - Primary & secondary shaded/wireframe 3D smartphone slabs with RGB body frame triads
- * - Dynamic 3D vector arrows (from origin or arbitrary base point) and 3D polyline trails
+ * - Opaque back-face-culled primary & secondary 3D smartphone slabs
+ * - Camera-facing ribbon-extruded triads, wireframes, vectors & trails (immune to mobile 1px glLineWidth clamping)
+ * - DPI-scaled circular 3D point clouds (magnetometer ellipsoid samples, landmarks)
  */
 class GlSceneRenderer(
     val camera: OrbitCamera = OrbitCamera()
@@ -77,9 +79,16 @@ class GlSceneRenderer(
     @Volatile
     var sceneState: SceneState = SceneState()
 
+    @Volatile
+    var pointSizePx: Float = 14f
+
     private var aspectRatio: Float = 1f
     private var lineProgram: Int = 0
     private var uMvpLoc: Int = -1
+    private var uPointSizeLoc: Int = -1
+    private var uIsPointLoc: Int = -1
+    private var minPointSize: Float = 1f
+    private var maxPointSize: Float = 64f
 
     private var gridVertexCount = 0
     private var gridBuffer: FloatBuffer? = null
@@ -96,8 +105,8 @@ class GlSceneRenderer(
     private var worldAxesVertexCount = 0
     private var worldAxesBuffer: FloatBuffer? = null
 
-    private val dynamicLineData = FloatArray(MAX_DYNAMIC_FLOATS)
-    private val dynamicLineBuffer: FloatBuffer = ByteBuffer
+    private val dynamicTriData = FloatArray(MAX_DYNAMIC_FLOATS)
+    private val dynamicTriBuffer: FloatBuffer = ByteBuffer
         .allocateDirect(MAX_DYNAMIC_FLOATS * 4)
         .order(ByteOrder.nativeOrder())
         .asFloatBuffer()
@@ -115,10 +124,20 @@ class GlSceneRenderer(
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
         GLES30.glEnable(GLES30.GL_BLEND)
         GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
+        GLES30.glCullFace(GLES30.GL_BACK)
+
+        val ptRange = FloatArray(2)
+        GLES30.glGetFloatv(GLES30.GL_ALIASED_POINT_SIZE_RANGE, ptRange, 0)
+        if (ptRange[1] >= ptRange[0] && ptRange[1] > 0f) {
+            minPointSize = ptRange[0]
+            maxPointSize = ptRange[1]
+        }
 
         lineProgram = buildProgram(VERTEX_SHADER, FRAGMENT_SHADER)
         if (lineProgram != 0) {
             uMvpLoc = GLES30.glGetUniformLocation(lineProgram, "uMvp")
+            uPointSizeLoc = GLES30.glGetUniformLocation(lineProgram, "uPointSize")
+            uIsPointLoc = GLES30.glGetUniformLocation(lineProgram, "uIsPoint")
             CrashStore.logInfo("OpenGL", "ES 3.0 shader program compiled (renderer=${GLES30.glGetString(GLES30.GL_RENDERER)})")
         }
 
@@ -131,40 +150,27 @@ class GlSceneRenderer(
     }
 
     override fun onDrawFrame(gl: GL10?) {
+        GLES30.glDepthMask(true)
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
         if (lineProgram == 0) return
 
         val state = sceneState
         val vp = camera.computeViewProjection(aspectRatio)
+        val eyePos = camera.eyePosition()
 
         GLES30.glUseProgram(lineProgram)
+        GLES30.glUniform1i(uIsPointLoc, 0)
+        GLES30.glUniform1f(uPointSizeLoc, pointSizePx.coerceIn(minPointSize, maxPointSize))
 
-        // 1. Static world elements (grid, unit sphere / pi-ball, subtle world ENU triad)
-        GLES30.glUniformMatrix4fv(uMvpLoc, 1, false, vp, 0)
-        if (state.showGrid) {
-            GLES30.glLineWidth(1.5f)
-            gridBuffer?.let { drawBuffer(it, gridVertexCount, GLES30.GL_LINES) }
-        }
-        if (state.showUnitSphere) {
-            GLES30.glLineWidth(1.6f)
-            sphereBuffer?.let { drawBuffer(it, sphereVertexCount, GLES30.GL_LINES) }
-        }
-        if (state.showWorldAxes) {
-            GLES30.glLineWidth(2.5f)
-            worldAxesBuffer?.let { drawBuffer(it, worldAxesVertexCount, GLES30.GL_LINES) }
-        }
-
-        // 2. Primary shaded phone slab + edges
+        // 1. Opaque back-face-culled phone slabs first (depth writes ON -> clean self-occlusion, zero punch-out)
+        GLES30.glEnable(GLES30.GL_CULL_FACE)
+        GLES30.glDepthMask(true)
         if (state.showPrimaryBody) {
             val primaryModel = state.bodyRotation.matrix.toOpenGl4x4(state.primaryOffset)
             Matrix.multiplyMM(mvpMatrix, 0, vp, 0, primaryModel, 0)
             GLES30.glUniformMatrix4fv(uMvpLoc, 1, false, mvpMatrix, 0)
             phoneSolidBuffer?.let { drawBuffer(it, phoneSolidVertexCount, GLES30.GL_TRIANGLES) }
-            GLES30.glLineWidth(2.5f)
-            phoneEdgeBuffer?.let { drawBuffer(it, phoneEdgeVertexCount, GLES30.GL_LINES) }
         }
-
-        // 3. Secondary comparison phone bodies (solid if side-by-side; custom colored edges drawn in dynamic pass)
         for (body in state.secondaryBodies) {
             if (!body.wireframeOnly) {
                 val secModel = body.rotation.matrix.toOpenGl4x4(body.offset)
@@ -173,22 +179,48 @@ class GlSceneRenderer(
                 phoneSolidBuffer?.let { drawBuffer(it, phoneSolidVertexCount, GLES30.GL_TRIANGLES) }
             }
         }
+        GLES30.glDisable(GLES30.GL_CULL_FACE)
 
-        // 4. Dynamic pass in world coordinates: axes, secondary wireframes, trails, and live vectors
+        // 2. Translucent background/reference hairlines (depth test ON, depth write OFF -> never punches holes)
+        GLES30.glDepthMask(false)
+        GLES30.glLineWidth(1.0f)
         GLES30.glUniformMatrix4fv(uMvpLoc, 1, false, vp, 0)
-        val dynVerts = fillDynamicGeometry(state)
-        if (dynVerts > 0) {
-            GLES30.glLineWidth(4.5f)
-            drawBuffer(dynamicLineBuffer, dynVerts, GLES30.GL_LINES)
+        if (state.showGrid) {
+            gridBuffer?.let { drawBuffer(it, gridVertexCount, GLES30.GL_LINES) }
+        }
+        if (state.showUnitSphere) {
+            sphereBuffer?.let { drawBuffer(it, sphereVertexCount, GLES30.GL_LINES) }
+        }
+        if (state.showWorldAxes) {
+            worldAxesBuffer?.let { drawBuffer(it, worldAxesVertexCount, GLES30.GL_LINES) }
+        }
+        if (state.showPrimaryBody) {
+            val primaryModel = state.bodyRotation.matrix.toOpenGl4x4(state.primaryOffset)
+            Matrix.multiplyMM(mvpMatrix, 0, vp, 0, primaryModel, 0)
+            GLES30.glUniformMatrix4fv(uMvpLoc, 1, false, mvpMatrix, 0)
+            phoneEdgeBuffer?.let { drawBuffer(it, phoneEdgeVertexCount, GLES30.GL_LINES) }
         }
 
-        // 5. 3D Point clouds (e.g. magnetometer ellipsoid samples, triangulated landmarks)
+        // 3. Dynamic camera-facing ribbon pass (triads, wireframes, trails, 3-sigma ellipses, live vectors)
+        // Rendered as GL_TRIANGLES so thickness is portable across Mali/Adreno ES 3.0 GPUs.
+        GLES30.glUniformMatrix4fv(uMvpLoc, 1, false, vp, 0)
+        val dynVerts = fillDynamicRibbons(state, eyePos)
+        if (dynVerts > 0) {
+            drawBuffer(dynamicTriBuffer, dynVerts, GLES30.GL_TRIANGLES)
+        }
+
+        // 4. Circular DPI-scaled 3D Point clouds (depth test ON, depth write OFF)
         if (state.pointClouds.isNotEmpty()) {
             val ptCount = fillPointClouds(state)
             if (ptCount > 0) {
+                GLES30.glUniform1i(uIsPointLoc, 1)
                 drawBuffer(pointCloudBuffer, ptCount, GLES30.GL_POINTS)
+                GLES30.glUniform1i(uIsPointLoc, 0)
             }
         }
+
+        // Restore depth write before returning so next frame's glClear(GL_DEPTH_BUFFER_BIT) always works
+        GLES30.glDepthMask(true)
     }
 
     private fun fillPointClouds(state: SceneState): Int {
@@ -211,29 +243,50 @@ class GlSceneRenderer(
         return idx / FLOATS_PER_VERTEX
     }
 
-    private fun fillDynamicGeometry(state: SceneState): Int {
+    private fun fillDynamicRibbons(state: SceneState, eyePos: Vec3): Int {
         var idx = 0
+        val distScale = (eyePos.norm() / 4.2).coerceIn(0.6, 2.2)
+
         fun putVertex(p: Vec3, r: Float, g: Float, b: Float, a: Float = 1f) {
             if (idx + FLOATS_PER_VERTEX > MAX_DYNAMIC_FLOATS) return
-            dynamicLineData[idx++] = p.x.toFloat()
-            dynamicLineData[idx++] = p.y.toFloat()
-            dynamicLineData[idx++] = p.z.toFloat()
-            dynamicLineData[idx++] = r
-            dynamicLineData[idx++] = g
-            dynamicLineData[idx++] = b
-            dynamicLineData[idx++] = a
+            dynamicTriData[idx++] = p.x.toFloat()
+            dynamicTriData[idx++] = p.y.toFloat()
+            dynamicTriData[idx++] = p.z.toFloat()
+            dynamicTriData[idx++] = r
+            dynamicTriData[idx++] = g
+            dynamicTriData[idx++] = b
+            dynamicTriData[idx++] = a
         }
 
-        fun putSegment(a: Vec3, b: Vec3, r: Float, g: Float, bl: Float, alpha: Float = 1f) {
-            putVertex(a, r, g, bl, alpha)
-            putVertex(b, r, g, bl, alpha)
+        fun putRibbon(a: Vec3, b: Vec3, halfWidth: Double, r: Float, g: Float, bl: Float, alpha: Float = 1f) {
+            if (idx + 6 * FLOATS_PER_VERTEX > MAX_DYNAMIC_FLOATS) return
+            val dir = b - a
+            if (dir.normSq() < 1e-10) return
+            val mid = (a + b) * 0.5
+            val toEye = eyePos - mid
+            var side = dir cross toEye
+            if (side.normSq() < 1e-10) {
+                side = dir cross if (abs(dir.z) < 0.9) Vec3.UNIT_Z else Vec3.UNIT_X
+            }
+            val offset = side.normalized() * (halfWidth * distScale)
+            val a0 = a - offset
+            val a1 = a + offset
+            val b0 = b - offset
+            val b1 = b + offset
+
+            putVertex(a0, r, g, bl, alpha)
+            putVertex(b0, r, g, bl, alpha)
+            putVertex(b1, r, g, bl, alpha)
+            putVertex(a0, r, g, bl, alpha)
+            putVertex(b1, r, g, bl, alpha)
+            putVertex(a1, r, g, bl, alpha)
         }
 
-        fun putArrow(origin: Vec3, delta: Vec3, r: Float, g: Float, b: Float, a: Float = 1f) {
+        fun putArrow(origin: Vec3, delta: Vec3, halfWidth: Double, r: Float, g: Float, b: Float, a: Float = 1f) {
             val len = delta.norm()
             if (len < 1e-4) return
             val tip = origin + delta
-            putSegment(origin, tip, r, g, b, a)
+            putRibbon(origin, tip, halfWidth, r, g, b, a)
 
             val dir = delta / len
             val ref = if (abs(dir.z) < 0.9) Vec3.UNIT_Z else Vec3.UNIT_X
@@ -242,17 +295,18 @@ class GlSceneRenderer(
             val headLen = (len * 0.16).coerceIn(0.05, 0.20)
             val headRad = headLen * 0.45
             val base = tip - dir * headLen
+            val barbWidth = halfWidth * 0.85
 
-            val barbs = arrayOf(base + u * headRad, base - u * headRad, base + v * headRad, base - v * headRad)
-            for (barb in barbs) {
-                putSegment(tip, barb, r, g, b, a)
-            }
+            putRibbon(tip, base + u * headRad, barbWidth, r, g, b, a)
+            putRibbon(tip, base - u * headRad, barbWidth, r, g, b, a)
+            putRibbon(tip, base + v * headRad, barbWidth, r, g, b, a)
+            putRibbon(tip, base - v * headRad, barbWidth, r, g, b, a)
         }
 
         fun putTriad(rot: SO3, offset: Vec3, axisLen: Double, alpha: Float = 1f) {
-            putArrow(offset, rot * Vec3(axisLen, 0.0, 0.0), 0.96f, 0.25f, 0.37f, alpha)
-            putArrow(offset, rot * Vec3(0.0, axisLen, 0.0), 0.13f, 0.77f, 0.37f, alpha)
-            putArrow(offset, rot * Vec3(0.0, 0.0, axisLen), 0.22f, 0.74f, 0.97f, alpha)
+            putArrow(offset, rot * Vec3(axisLen, 0.0, 0.0), 0.013, 0.96f, 0.25f, 0.37f, alpha)
+            putArrow(offset, rot * Vec3(0.0, axisLen, 0.0), 0.013, 0.13f, 0.77f, 0.37f, alpha)
+            putArrow(offset, rot * Vec3(0.0, 0.0, axisLen), 0.013, 0.22f, 0.74f, 0.97f, alpha)
         }
 
         fun putPhoneWireframe(rot: SO3, offset: Vec3, r: Float, g: Float, b: Float) {
@@ -260,22 +314,19 @@ class GlSceneRenderer(
             val hy = PHONE_HY.toDouble()
             val hz = PHONE_HZ.toDouble()
             val corners = arrayOf(
-                Vec3(-hx, -hy, hz), Vec3(hx, -hy, hz), Vec3(hx, hy, hz), Vec3(-hx, hy, hz),
-                Vec3(-hx, -hy, -hz), Vec3(hx, -hy, -hz), Vec3(hx, hy, -hz), Vec3(-hx, hy, -hz)
-            ).map { offset + rot * it }
-
-            val pairs = arrayOf(
-                0 to 1, 1 to 2, 2 to 3, 3 to 0,
-                4 to 5, 5 to 6, 6 to 7, 7 to 4,
-                0 to 4, 1 to 5, 2 to 6, 3 to 7
+                offset + rot * Vec3(-hx, -hy, hz), offset + rot * Vec3(hx, -hy, hz),
+                offset + rot * Vec3(hx, hy, hz), offset + rot * Vec3(-hx, hy, hz),
+                offset + rot * Vec3(-hx, -hy, -hz), offset + rot * Vec3(hx, -hy, -hz),
+                offset + rot * Vec3(hx, hy, -hz), offset + rot * Vec3(-hx, hy, -hz)
             )
-            for ((i, j) in pairs) {
-                putSegment(corners[i], corners[j], r, g, b, 0.95f)
+
+            for (e in 0 until WIREFRAME_EDGE_A.size) {
+                putRibbon(corners[WIREFRAME_EDGE_A[e]], corners[WIREFRAME_EDGE_B[e]], 0.010, r, g, b, 0.95f)
             }
             // Top-bezel indicator line on screen face (+Z, near +Y)
-            val bLeft = offset + rot * Vec3(-0.10, hy - 0.06, hz + 0.004)
-            val bRight = offset + rot * Vec3(0.10, hy - 0.06, hz + 0.004)
-            putSegment(bLeft, bRight, r, g, b, 1f)
+            val bLeft = offset + rot * Vec3(-0.10, hy - 0.06, hz + 0.006)
+            val bRight = offset + rot * Vec3(0.10, hy - 0.06, hz + 0.006)
+            putRibbon(bLeft, bRight, 0.012, r, g, b, 1f)
         }
 
         // Primary body coordinate triad
@@ -292,7 +343,7 @@ class GlSceneRenderer(
             }
         }
 
-        // 3D Polyline Trails (e.g. so(3) rotation-vector trajectory inside the pi-ball)
+        // 3D Polyline Trails (e.g. so(3) rotation-vector trajectory or closed 3-sigma uncertainty ellipses)
         for (trail in state.trails) {
             val pts = trail.points
             if (pts.size >= 2) {
@@ -302,22 +353,26 @@ class GlSceneRenderer(
                     val p1 = pts[i + 1]
                     // Break cleanly across antipodal jumps on the pi-ball boundary
                     if ((p1 - p0).norm() > trail.breakJumpThreshold) continue
-                    val fade = 0.22f + 0.78f * (i.toFloat() / (n - 1).coerceAtLeast(1))
-                    putSegment(p0, p1, trail.r, trail.g, trail.b, fade)
+                    val alpha = if (trail.fadeAlongTrail) {
+                        0.22f + 0.78f * (i.toFloat() / (n - 1).coerceAtLeast(1))
+                    } else {
+                        0.95f
+                    }
+                    putRibbon(p0, p1, 0.011, trail.r, trail.g, trail.b, alpha)
                 }
             }
         }
 
-        // Live 3D vector arrows
+        // Live 3D vector arrows (thickest ribbons for instant visual hierarchy)
         for (sv in state.vectors) {
             val vecWorld = if (sv.inBodyFrame) state.bodyRotation * sv.value else sv.value
             val originWorld = if (sv.inBodyFrame) state.primaryOffset + state.bodyRotation * sv.origin else sv.origin
-            putArrow(originWorld, vecWorld, sv.r, sv.g, sv.b, 1f)
+            putArrow(originWorld, vecWorld, 0.016, sv.r, sv.g, sv.b, 1f)
         }
 
-        dynamicLineBuffer.clear()
-        dynamicLineBuffer.put(dynamicLineData, 0, idx)
-        dynamicLineBuffer.position(0)
+        dynamicTriBuffer.clear()
+        dynamicTriBuffer.put(dynamicTriData, 0, idx)
+        dynamicTriBuffer.position(0)
         return idx / FLOATS_PER_VERTEX
     }
 
@@ -362,18 +417,18 @@ class GlSceneRenderer(
         worldAxesVertexCount = wAxes.size / FLOATS_PER_VERTEX
         worldAxesBuffer = toFloatBuffer(wAxes)
 
-        // 4. Shaded 3D smartphone slab
+        // 4. Opaque shaded 3D smartphone slab (CCW outward winding, bezel offset well above 24-bit depth LSB)
         val hx = PHONE_HX
         val hy = PHONE_HY
         val hz = PHONE_HZ
         val solid = mutableListOf<Float>()
-        addQuad(solid, -hx, -hy, hz, hx, -hy, hz, hx, hy, hz, -hx, hy, hz, 0.18f, 0.27f, 0.42f, 0.78f)
-        addQuad(solid, -0.09f, hy - 0.08f, hz + 0.002f, 0.09f, hy - 0.08f, hz + 0.002f, 0.09f, hy - 0.04f, hz + 0.002f, -0.09f, hy - 0.04f, hz + 0.002f, 0.22f, 0.74f, 0.97f, 0.95f)
-        addQuad(solid, -hx, hy, -hz, hx, hy, -hz, hx, -hy, -hz, -hx, -hy, -hz, 0.09f, 0.12f, 0.18f, 0.82f)
-        addQuad(solid, hx, -hy, -hz, hx, hy, -hz, hx, hy, hz, hx, -hy, hz, 0.25f, 0.33f, 0.46f, 0.82f)
-        addQuad(solid, -hx, hy, -hz, -hx, -hy, -hz, -hx, -hy, hz, -hx, hy, hz, 0.20f, 0.28f, 0.40f, 0.82f)
-        addQuad(solid, -hx, hy, hz, hx, hy, hz, hx, hy, -hz, -hx, hy, -hz, 0.28f, 0.38f, 0.52f, 0.82f)
-        addQuad(solid, -hx, -hy, -hz, hx, -hy, -hz, hx, -hy, hz, -hx, -hy, hz, 0.15f, 0.20f, 0.30f, 0.82f)
+        addQuad(solid, -hx, -hy, hz, hx, -hy, hz, hx, hy, hz, -hx, hy, hz, 0.18f, 0.27f, 0.42f, 1.0f)
+        addQuad(solid, -0.09f, hy - 0.08f, hz + 0.005f, 0.09f, hy - 0.08f, hz + 0.005f, 0.09f, hy - 0.04f, hz + 0.005f, -0.09f, hy - 0.04f, hz + 0.005f, 0.22f, 0.74f, 0.97f, 1.0f)
+        addQuad(solid, -hx, hy, -hz, hx, hy, -hz, hx, -hy, -hz, -hx, -hy, -hz, 0.09f, 0.12f, 0.18f, 1.0f)
+        addQuad(solid, hx, -hy, -hz, hx, hy, -hz, hx, hy, hz, hx, -hy, hz, 0.25f, 0.33f, 0.46f, 1.0f)
+        addQuad(solid, -hx, hy, -hz, -hx, -hy, -hz, -hx, -hy, hz, -hx, hy, hz, 0.20f, 0.28f, 0.40f, 1.0f)
+        addQuad(solid, -hx, hy, hz, hx, hy, hz, hx, hy, -hz, -hx, hy, -hz, 0.28f, 0.38f, 0.52f, 1.0f)
+        addQuad(solid, -hx, -hy, -hz, hx, -hy, -hz, hx, -hy, hz, -hx, -hy, hz, 0.15f, 0.20f, 0.30f, 1.0f)
         phoneSolidVertexCount = solid.size / FLOATS_PER_VERTEX
         phoneSolidBuffer = toFloatBuffer(solid)
 
@@ -418,7 +473,11 @@ class GlSceneRenderer(
     private fun buildProgram(vsSrc: String, fsSrc: String): Int {
         val vs = compileShader(GLES30.GL_VERTEX_SHADER, vsSrc)
         val fs = compileShader(GLES30.GL_FRAGMENT_SHADER, fsSrc)
-        if (vs == 0 || fs == 0) return 0
+        if (vs == 0 || fs == 0) {
+            if (vs != 0) GLES30.glDeleteShader(vs)
+            if (fs != 0) GLES30.glDeleteShader(fs)
+            return 0
+        }
 
         val program = GLES30.glCreateProgram()
         GLES30.glAttachShader(program, vs)
@@ -427,14 +486,14 @@ class GlSceneRenderer(
 
         val linkStatus = IntArray(1)
         GLES30.glGetProgramiv(program, GLES30.GL_LINK_STATUS, linkStatus, 0)
+        GLES30.glDeleteShader(vs)
+        GLES30.glDeleteShader(fs)
         if (linkStatus[0] == 0) {
             val log = GLES30.glGetProgramInfoLog(program)
             CrashStore.logError("OpenGL", "Program link failed: $log")
             GLES30.glDeleteProgram(program)
             return 0
         }
-        GLES30.glDeleteShader(vs)
-        GLES30.glDeleteShader(fs)
         return program
     }
 
@@ -496,26 +555,35 @@ class GlSceneRenderer(
         private const val PHONE_HY = 0.50f
         private const val PHONE_HZ = 0.035f
         private const val FLOATS_PER_VERTEX = 7 // x, y, z, r, g, b, a
-        private const val MAX_DYNAMIC_FLOATS = 8192 * FLOATS_PER_VERTEX
+        private const val MAX_DYNAMIC_FLOATS = 24576 * FLOATS_PER_VERTEX
         private const val MAX_POINT_FLOATS = 3000 * FLOATS_PER_VERTEX
+
+        private val WIREFRAME_EDGE_A = intArrayOf(0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3)
+        private val WIREFRAME_EDGE_B = intArrayOf(1, 2, 3, 0, 5, 6, 7, 4, 4, 5, 6, 7)
 
         private const val VERTEX_SHADER = """#version 300 es
             layout(location = 0) in vec3 aPos;
             layout(location = 1) in vec4 aColor;
             uniform mat4 uMvp;
+            uniform float uPointSize;
             out vec4 vColor;
             void main() {
                 gl_Position = uMvp * vec4(aPos, 1.0);
-                gl_PointSize = 11.0;
+                gl_PointSize = uPointSize;
                 vColor = aColor;
             }
         """
 
         private const val FRAGMENT_SHADER = """#version 300 es
             precision mediump float;
+            uniform int uIsPoint;
             in vec4 vColor;
             out vec4 fragColor;
             void main() {
+                if (uIsPoint == 1) {
+                    vec2 d = gl_PointCoord - vec2(0.5);
+                    if (dot(d, d) > 0.25) discard;
+                }
                 fragColor = vColor;
             }
         """
