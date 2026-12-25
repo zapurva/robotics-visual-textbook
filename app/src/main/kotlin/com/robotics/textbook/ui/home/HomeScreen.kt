@@ -87,6 +87,44 @@ private val TRACK_1_CHAPTERS = listOf(
     )
 )
 
+private val TRACK_2_CHAPTERS = listOf(
+    ChapterEntry(
+        number = 6,
+        title = "Pinhole Camera, SE(3) & Distortion",
+        subtitle = "6-DOF rigid poses, intrinsic matrix K, Brown–Conrady distortion & live Camera2 optics.",
+        concepts = "SE(3) • P = K[R|t] • k₁/p₁ distortion • Ray unprojection",
+        available = true
+    ),
+    ChapterEntry(
+        number = 7,
+        title = "Planar Homographies & DLT",
+        subtitle = "Projective plane P², normalized DLT, 4-point rectification & planar AR overlay.",
+        concepts = "H ∈ PGL(3) • Hartley DLT • Decomposition",
+        available = false
+    ),
+    ChapterEntry(
+        number = 8,
+        title = "Camera Calibration (Zhang's Method)",
+        subtitle = "Absolute conic ω = K⁻ᵀK⁻¹, multi-view checkerboard calibration & Gauss–Newton.",
+        concepts = "IAC ω • Multi-plane H • Reprojection error",
+        available = false
+    ),
+    ChapterEntry(
+        number = 9,
+        title = "Epipolar Geometry (E, F) & Triangulation",
+        subtitle = "Essential & Fundamental matrices, 8-point RANSAC, live epipolar lines & 3D points.",
+        concepts = "x'ᵀFx = 0 • E = [t]_×R • DLT Triangulation",
+        available = false
+    ),
+    ChapterEntry(
+        number = 10,
+        title = "Visual-Inertial Fusion & SE(3) Optimization",
+        subtitle = "Camera–IMU extrinsics, PnP on SE(3), IMU preintegration & metric scale recovery.",
+        concepts = "PnP Gauss–Newton • Preintegration • VIO scale",
+        available = false
+    )
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
@@ -216,38 +254,26 @@ fun HomeScreen(
                 )
             }
 
-            // Track 2 Roadmap Footer
+            // Track 2 Section Header
             item {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 6.dp, bottom = 24.dp)
-                        .background(LabColors.Surface.copy(alpha = 0.6f), RoundedCornerShape(14.dp))
-                        .border(1.dp, LabColors.Border.copy(alpha = 0.6f), RoundedCornerShape(14.dp))
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(
-                        text = "TRACK 2 — COMING NEXT",
-                        color = LabColors.TextSecondary,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.sp
-                    )
-                    Text(
-                        text = "Camera2, Projective Geometry & Multi-View Vision",
-                        color = LabColors.TextPrimary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = "Pinhole intrinsics K, lens distortion, planar homographies, Zhang calibration, epipolar geometry (E/F), and Visual-Inertial fusion.",
-                        color = LabColors.TextSecondary,
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp
-                    )
-                }
+                Text(
+                    text = "TRACK 2 — CAMERA2, PROJECTIVE GEOMETRY & VISION",
+                    color = LabColors.Accent,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.sp,
+                    modifier = Modifier.padding(top = 10.dp)
+                )
             }
+
+            items(TRACK_2_CHAPTERS) { chapter ->
+                ChapterCard(
+                    chapter = chapter,
+                    onClick = { if (chapter.available) onOpenChapter(chapter.number) }
+                )
+            }
+
+            item { Spacer(modifier = Modifier.height(24.dp)) }
         }
     }
 }
@@ -282,7 +308,7 @@ private fun ChapterCard(
             contentAlignment = Alignment.Center
         ) {
             Text(
-                text = "0${chapter.number}",
+                text = "%02d".format(chapter.number),
                 color = if (chapter.available) LabColors.Accent else LabColors.TextSecondary,
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Bold,
