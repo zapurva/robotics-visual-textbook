@@ -94,9 +94,46 @@ class StaticAttitudeTest {
     @Test
     fun multiVectorWahbaHandlesThreeNoisyVectors() {
         val trueR = SO3.exp(Vec3(-0.5, 0.9, -0.2))
-        val refs = listOf(Vec3(1.0, 0.0, 0.0), Vec3(0.0, 1.0, 0.0), Vec3(0.0, 0.0, 1.0))
-        val obs = refs.map { trueR.inverse() * it }
-        val rEst = StaticAttitudeSolver.solveWahbaMulti(refs, obs, listOf(1.0, 2.0, 3.0))
-        assertEquals(0.0, (rEst boxminus trueR).norm(), 1e-11)
+        val refs = listOf(
+            Vec3(1.0, 0.0, 0.0),
+            Vec3(0.0, 1.0, 0.0),
+            Vec3(0.0, 0.0, 1.0),
+            Vec3(1.0, 1.0, 1.0).normalized()
+        )
+        // Add genuine bounded measurement noise to each body observation
+        val perturbations = listOf(
+            Vec3(0.012, -0.008, 0.005),
+            Vec3(-0.007, 0.010, -0.009),
+            Vec3(0.006, 0.009, -0.011),
+            Vec3(-0.010, -0.005, 0.008)
+        )
+        val obs = refs.zip(perturbations).map { (r, n) -> ((trueR.inverse() * r) + n).normalized() }
+        val weights = listOf(1.0, 2.0, 3.0, 1.5)
+        val rEst = StaticAttitudeSolver.solveWahbaMulti(refs, obs, weights)
+
+        val errRad = (rEst boxminus trueR).norm()
+        assertTrue("Expected noisy Wahba estimate within 0.03 rad, got $errRad", errRad < 0.03)
+        assertEquals(1.0, rEst.matrix.det(), 1e-12)
+    }
+
+    @Test
+    fun collinearDipAndZeroVectorsTriggerCollinearWarningGracefully() {
+        val accel = Vec3(0.0, 0.0, 9.81)
+        // Magnetic pole (I = +90 deg and -90 deg): mag collinear with gravity
+        for (magZ in doubleArrayOf(50.0, -50.0)) {
+            val mag = Vec3(0.0, 0.0, magZ)
+            val dip = if (magZ < 0.0) PI * 0.5 else -PI * 0.5
+            val triad = StaticAttitudeSolver.solveTriad(accel, mag, dip, TriadPriority.GRAVITY_PRIMARY)
+            val wahba = StaticAttitudeSolver.solveWahbaSvd(accel, mag, dip)
+            assertTrue("Expected TRIAD collinearWarning at magnetic pole", triad.collinearWarning)
+            assertTrue("Expected Wahba collinearWarning at magnetic pole", wahba.collinearWarning)
+            assertEquals(1.0, triad.rotation.matrix.det(), 1e-12)
+            assertEquals(1.0, wahba.rotation.matrix.det(), 1e-12)
+        }
+
+        val zeroTriad = StaticAttitudeSolver.solveTriad(Vec3.ZERO, Vec3(10.0, 0.0, 0.0), 0.5)
+        val zeroWahba = StaticAttitudeSolver.solveWahbaSvd(accel, Vec3.ZERO, 0.5)
+        assertTrue(zeroTriad.collinearWarning)
+        assertTrue(zeroWahba.collinearWarning)
     }
 }

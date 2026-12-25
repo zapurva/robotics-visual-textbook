@@ -572,8 +572,8 @@ fun Chapter5Screen(onBack: () -> Unit) {
                                 Text("■ ES-EKF (6-DOF)", color = LabColors.Accent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
                                 Text("■ ${challenger.label}", color = LabColors.Accel, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
                             } else {
-                                Text("◯ +Z Tilt 3σ", color = LabColors.Success, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
-                                Text("◯ +Y Heading 3σ", color = LabColors.Accel, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                                Text("◯ Body +Z 3σ", color = LabColors.Success, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                                Text("◯ Body +Y 3σ", color = LabColors.Accel, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -690,14 +690,14 @@ fun Chapter5Screen(onBack: () -> Unit) {
                                 }
                             }
                         } else {
-                            // Tab 3: Q/R Tuning & Observability
-                            val roll3 = labState.sigmasDeg.x * 3.0
-                            val pitch3 = labState.sigmasDeg.y * 3.0
+                            // Tab 3: Q/R Tuning & Observability (World-ENU Adjoint tangent 3σ)
+                            val tiltE3 = labState.sigmasDeg.x * 3.0
+                            val tiltN3 = labState.sigmasDeg.y * 3.0
                             val yaw3 = labState.sigmasDeg.z * 3.0
 
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                StatReadout("Roll 3σ", "${"%.1f".format(roll3)}°", LabColors.Success)
-                                StatReadout("Pitch 3σ", "${"%.1f".format(pitch3)}°", LabColors.Success)
+                                StatReadout("Tilt-E 3σ", "${"%.1f".format(tiltE3)}°", LabColors.Success)
+                                StatReadout("Tilt-N 3σ", "${"%.1f".format(tiltN3)}°", LabColors.Success)
                                 StatReadout(
                                     "Yaw 3σ",
                                     "${"%.1f".format(yaw3)}°",

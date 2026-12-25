@@ -230,11 +230,8 @@ class Chapter2ManifoldEngine {
         prevPhi = phi
 
         // Exact tangent velocity in the Lie algebra: phi_dot = Jr^-1(phi) * omega_B
-        val phiDot = if (PI - phi.norm() > 1e-3) {
-            SO3.rightJacobianInv(phi) * omega
-        } else {
-            omega
-        }
+        // Jr^-1(phi) is smooth and finite across the entire pi-ball (singularities occur only at 2*pi*k).
+        val phiDot = SO3.rightJacobianInv(phi) * omega
 
         val eEuler = (rE boxminus rS).norm()
         val eConing = (coarse.currentPendingRotation() boxminus rS).norm()

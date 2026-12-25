@@ -277,11 +277,11 @@ fun Chapter2Screen(onBack: () -> Unit) {
 
     val (activeFormula, activeColorHex) = when (activeTab) {
         Chapter2Tab.EULER_VS_SO3 ->
-            """R_{k+1} = R_k \exp([\boldsymbol{\omega}_k]_\times \Delta t) \quad\text{vs.}\quad \dot{\boldsymbol{\eta}} = E(\boldsymbol{\eta})\,\boldsymbol{\omega}_B""" to "#38BDF8"
+            """R_{k+1} = R_k\,\mathrm{Exp}(\boldsymbol{\omega}_k \Delta t) \quad\text{vs.}\quad [\dot{\phi},\dot{\theta},\dot{\psi}]^\top = M^{-1}(\phi,\theta)\,\boldsymbol{\omega}_B""" to "#38BDF8"
         Chapter2Tab.LIE_ALGEBRA_BALL ->
-            """\boldsymbol{\phi} = \log(R) = \theta\mathbf{u}, \qquad \dot{\boldsymbol{\phi}} = J_r^{-1}(\boldsymbol{\phi})\,\boldsymbol{\omega}_B""" to "#22D3EE"
+            """\boldsymbol{\phi} = \mathrm{Log}(R) = \theta\mathbf{u}, \qquad \dot{\boldsymbol{\phi}} = J_r^{-1}(\boldsymbol{\phi})\,\boldsymbol{\omega}_B""" to "#22D3EE"
         Chapter2Tab.CONING_DT ->
-            """e_{\text{geo}} = \left\| R_{\text{coarse}} \boxminus R_{\text{fine}} \right\| = \left\| \log(R_{\text{fine}}^\top R_{\text{coarse}}) \right\|""" to "#C084FC"
+            """e_{\text{geo}} = \left\| R_{\text{coarse}} \boxminus R_{\text{fine}} \right\| = \left\| \mathrm{Log}(R_{\text{fine}}^\top R_{\text{coarse}}) \right\|""" to "#C084FC"
         Chapter2Tab.READ -> "" to "#38BDF8"
     }
 

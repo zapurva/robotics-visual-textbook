@@ -16,9 +16,9 @@ val CHAPTER_2_TEXTBOOK = TextbookChapter(
         NotationItem("""SO(3)""", "Special Orthogonal Group: \\(\\{R \\in \\mathbb{R}^{3\\times 3} \\mid R^\\top R = I,\\; \\det R = +1\\}\\)."),
         NotationItem("""\mathfrak{so}(3)""", "Lie algebra of \\(SO(3)\\): the 3D vector space of \\(3\\times 3\\) skew-symmetric matrices \\([\\boldsymbol{\\phi}]_\\times\\)."),
         NotationItem("""[\cdot]_\times,\; (\cdot)^\vee""", "Hat and vee isomorphisms between \\(\\mathbb{R}^3\\) and \\(\\mathfrak{so}(3)\\)."),
-        NotationItem("""\exp,\; \log""", "Exponential map \\(\\mathfrak{so}(3)\\to SO(3)\\) and inverse logarithm map \\(SO(3)\\to \\mathfrak{so}(3)\\)."),
+        NotationItem("""\mathrm{Exp},\; \mathrm{Log}""", "Capitalized Solà maps: \\(\\mathrm{Exp}(\\boldsymbol{\\phi}) \\triangleq \\exp([\\boldsymbol{\\phi}]_\\times) \\in SO(3)\\) and \\(\\mathrm{Log}(R) \\triangleq \\log(R)^\\vee \\in \\mathbb{R}^3\\)."),
         NotationItem("""\boldsymbol{\phi} = \theta\mathbf{u}""", "Rotation vector (axis–angle) with angle \\(\\theta = \\|\\boldsymbol{\\phi}\\| \\in [0, \\pi]\\) and unit axis \\(\\mathbf{u}\\)."),
-        NotationItem("""\boxplus,\; \boxminus""", "Right manifold perturbation \\(R \\boxplus \\delta = R\\exp([\\delta]_\\times)\\) and difference \\(R_2 \\boxminus R_1 = \\log(R_1^\\top R_2)\\)."),
+        NotationItem("""\boxplus,\; \boxminus""", "Right manifold perturbation \\(R \\boxplus \\delta = R\\,\\mathrm{Exp}(\\delta)\\) and difference \\(R_2 \\boxminus R_1 = \\mathrm{Log}(R_1^\\top R_2)\\)."),
         NotationItem("""J_r(\boldsymbol{\phi})""", "Right Jacobian of \\(SO(3)\\) mapping perturbations in \\(\\mathbb{R}^3\\) to local body tangent increments.")
     ),
     blocks = listOf(
@@ -27,8 +27,8 @@ val CHAPTER_2_TEXTBOOK = TextbookChapter(
         TextbookBlock.Prose(
             """For 3D translation, life is simple: position \(\mathbf{p} \in \mathbb{R}^3\) lives in a flat vector space. Moving \(1\text{ m}\) East and then \(1\text{ m}\) North puts you in the exact same spot as moving North first and then East (\(\Delta\mathbf{p}_1 + \Delta\mathbf{p}_2 = \Delta\mathbf{p}_2 + \Delta\mathbf{p}_1\)).
 
-3D rotations break this intuition completely. Hold your phone flat on your palm facing up and try two sequences:
-• **Sequence 1:** Rotate \(+90^\circ\) around \(+X\) (pitch top away), then \(+90^\circ\) around \(+Y\) (roll right edge down).
+3D rotations break this intuition completely. Hold your phone flat on your palm facing up and try two sequences (using Android's body frame: \(+X\) right, \(+Y\) top bezel, \(+Z\) out of screen):
+• **Sequence 1:** Rotate \(+90^\circ\) around \(+X\) (tilt top bezel toward you, Roll \(\phi\)), then \(+90^\circ\) around \(+Y\) (tilt right edge down, Pitch \(\theta\)).
 • **Sequence 2:** Rotate \(+90^\circ\) around \(+Y\) first, then \(+90^\circ\) around \(+X\).
 
 Your phone ends up in two completely different orientations! **3D rotations do not commute** (\(R_1 R_2 \neq R_2 R_1\)), and the set of all 3D orientations is not a flat vector space—it is a smooth, curved 3-dimensional manifold equipped with a group product, known as the **Lie group \(SO(3)\)**."""
@@ -79,15 +79,15 @@ Your phone ends up in two completely different orientations! **3D rotations do n
             """Suppose your gyroscope samples \(\boldsymbol{\omega}_k\) at \(400\text{ Hz}\) (\(\Delta t = 2.5\text{ ms}\)). Over that tiny interval, treat \(\boldsymbol{\omega}_k\) as constant. Just as the scalar ODE \(\dot{x} = x a\) has exact solution \(x(t+\Delta t) = x(t)e^{a\Delta t}\), the matrix ODE \(\dot{R} = R[\boldsymbol{\omega}_k]_\times\) has exact closed-form solution:"""
         ),
         TextbookBlock.Equation(
-            latex = """R_{k+1} = R_k \exp\!\left([\boldsymbol{\omega}_k]_\times \Delta t\right)""",
+            latex = """R_{k+1} = R_k\,\mathrm{Exp}(\boldsymbol{\omega}_k \Delta t) = R_k \exp\!\left([\boldsymbol{\omega}_k]_\times \Delta t\right)""",
             caption = "Exact constant-rate integration step on SO(3). Unlike naive matrix addition R + R[ω]_× Δt, this stays on the manifold to machine precision."
         ),
         TextbookBlock.Prose(
-            """Remarkably, we do **not** need an infinite power series to compute the \(3\times 3\) matrix exponential \(\exp([\boldsymbol{\phi}]_\times)\) where \(\boldsymbol{\phi} = \boldsymbol{\omega}_k \Delta t = \theta\mathbf{u}\). It collapses into a closed-form 3-term expression called **Rodrigues' rotation formula**:"""
+            """Remarkably, we do **not** need an infinite power series to compute the \(3\times 3\) matrix exponential \(\mathrm{Exp}(\boldsymbol{\phi}) \triangleq \exp([\boldsymbol{\phi}]_\times)\) where \(\boldsymbol{\phi} = \boldsymbol{\omega}_k \Delta t = \theta\mathbf{u}\). It collapses into a closed-form 3-term expression called **Rodrigues' rotation formula**:"""
         ),
         TextbookBlock.Equation(
-            latex = """\exp([\boldsymbol{\phi}]_\times) = I + \frac{\sin\theta}{\theta}[\boldsymbol{\phi}]_\times + \frac{1-\cos\theta}{\theta^2}[\boldsymbol{\phi}]_\times^2, \qquad \theta = \|\boldsymbol{\phi}\|""",
-            caption = "Rodrigues' formula: the exponential map from the flat Lie algebra so(3) onto the curved manifold SO(3)."
+            latex = """\mathrm{Exp}(\boldsymbol{\phi}) = \exp([\boldsymbol{\phi}]_\times) = I + \frac{\sin\theta}{\theta}[\boldsymbol{\phi}]_\times + \frac{1-\cos\theta}{\theta^2}[\boldsymbol{\phi}]_\times^2, \qquad \theta = \|\boldsymbol{\phi}\|""",
+            caption = "Rodrigues' formula: the capitalized exponential map from the flat tangent space R³ onto the curved manifold SO(3)."
         ),
         TextbookBlock.Derivation(
             title = "Deriving Rodrigues' formula via Cayley–Hamilton",
@@ -105,7 +105,7 @@ Your phone ends up in two completely different orientations! **3D rotations do n
                     equationLatex = """\exp(\theta[\mathbf{u}]_\times) = I + \underbrace{\left(\theta - \frac{\theta^3}{3!} + \frac{\theta^5}{5!} - \cdots\right)}_{\sin\theta}[\mathbf{u}]_\times + \underbrace{\left(\frac{\theta^2}{2!} - \frac{\theta^4}{4!} + \frac{\theta^6}{6!} - \cdots\right)}_{1 - \cos\theta}[\mathbf{u}]_\times^2"""
                 ),
                 DerivationStep(
-                    prose = """Substituting \([\mathbf{u}]_\times = [\boldsymbol{\phi}]_\times/\theta\) recovers Rodrigues' formula. For numerical safety when \(\theta < 10^{-6}\), our `core-math` library uses the Taylor series \(\frac{\sin\theta}{\theta} \approx 1 - \frac{\theta^2}{6}\) and \(\frac{1-\cos\theta}{\theta^2} \approx \frac{1}{2} - \frac{\theta^2}{24}\) to avoid \(0/0\)."""
+                    prose = """Substituting \([\mathbf{u}]_\times = [\boldsymbol{\phi}]_\times/\theta\) recovers Rodrigues' formula. For numerical safety at small angles, our `core-math` library uses the Taylor series \(\frac{\sin\theta}{\theta} \approx 1 - \frac{\theta^2}{6} + \frac{\theta^4}{120}\) and \(\frac{1-\cos\theta}{\theta^2} \approx \frac{1}{2} - \frac{\theta^2}{24} + \frac{\theta^4}{720}\) to eliminate cancellation and \(0/0\)."""
                 )
             )
         ),
@@ -113,7 +113,7 @@ Your phone ends up in two completely different orientations! **3D rotations do n
         // 2.4
         TextbookBlock.Heading("2.4", "Euler Angles & Why Gimbal Lock Happens"),
         TextbookBlock.Prose(
-            """Why not just store three intuitive numbers—**yaw** (\(\psi\)), **pitch** (\(\theta\)), and **roll** (\(\phi\))—using intrinsic Z–Y–X Euler angles \(R = R_z(\psi)R_y(\theta)R_x(\phi)\), and integrate \((\dot{\phi}, \dot{\theta}, \dot{\psi})\) directly from the gyroscope?
+            """Why not just store three intuitive numbers—**yaw** (\(\psi\)), **pitch** (\(\theta\)), and **roll** (\(\phi\)) (scalar Euler angles in this section, distinct from the axis–angle vector \(\boldsymbol{\phi} = \theta\mathbf{u}\))—using intrinsic Z–Y–X Euler angles \(R = R_z(\psi)R_y(\theta)R_x(\phi)\), and integrate \((\dot{\phi}, \dot{\theta}, \dot{\psi})\) directly from the gyroscope?
 
 Because the gyroscope measures angular velocity along the phone's *body* axes, whereas \(\dot{\psi}\), \(\dot{\theta}\), and \(\dot{\phi}\) occur around three *non-orthogonal* intermediate gimbal axes! Converting \(\boldsymbol{\omega}_B\) into Euler rates requires inverting a \(3\times 3\) matrix whose determinant vanishes at \(\theta = \pm 90^\circ\):"""
         ),
@@ -151,21 +151,21 @@ Because the gyroscope measures angular velocity along the phone's *body* axes, w
         // 2.5
         TextbookBlock.Heading("2.5", "Geometry of so(3): The π-Ball, ⊞/⊟ & Right Jacobian J_r(φ)"),
         TextbookBlock.Prose(
-            """The **logarithm map** \(\boldsymbol{\phi} = \log(R) = \theta\mathbf{u}\) inverts Rodrigues' formula, mapping every rotation \(R \in SO(3)\) to a single point inside the **solid 3D ball of radius \(\pi\)** (angles \(0^\circ\) to \(180^\circ\)).
+            """The capitalized **logarithm map** \(\boldsymbol{\phi} = \mathrm{Log}(R) \triangleq \log(R)^\vee = \theta\mathbf{u} \in \mathbb{R}^3\) inverts Rodrigues' formula, mapping every rotation \(R \in SO(3)\) to a single vector inside the **solid 3D ball of radius \(\pi\)** (angles \(0^\circ\) to \(180^\circ\)).
 
 Two subtle geometric facts make this ball far richer than ordinary \(\mathbb{R}^3\):
 • **Antipodal identification:** Rotating \(+180^\circ\) around \(+\mathbf{u}\) lands on the exact same physical orientation as rotating \(-180^\circ\) around \(+\mathbf{u}\) (i.e. \(+180^\circ\) around \(-\mathbf{u}\)). Therefore opposite points on the sphere surface are glued together (\(+\pi\mathbf{u} \sim -\pi\mathbf{u}\)). As you rotate past \(180^\circ\), the point \(\boldsymbol{\phi}\) hits the boundary and instantly teleports to the antipodal point on the far side!
-• **Curved tangent metric:** Because \(SO(3)\) is curved, we cannot add small error vectors directly to \(\boldsymbol{\phi}\). Instead, modern robotics defines **manifold boxplus (\(\boxplus\)) and boxminus (\(\boxminus\))** operators (Joan Solà's *Micro Lie Theory*):"""
+• **Curved tangent metric:** Because \(SO(3)\) is curved, we cannot add small error vectors directly to \(\boldsymbol{\phi}\). Following Joan Solà's *Micro Lie Theory*, we define **manifold boxplus (\(\boxplus\)) and boxminus (\(\boxminus\))** using capitalized \(\mathrm{Exp}\) and \(\mathrm{Log}\):"""
         ),
         TextbookBlock.Equation(
-            latex = """R \boxplus \delta\boldsymbol{\phi} \triangleq R\exp([\delta\boldsymbol{\phi}]_\times), \qquad R_2 \boxminus R_1 \triangleq \log\!\left(R_1^\top R_2\right)""",
+            latex = """R \boxplus \delta\boldsymbol{\phi} \triangleq R\,\mathrm{Exp}(\delta\boldsymbol{\phi}) = R\exp([\delta\boldsymbol{\phi}]_\times), \qquad R_2 \boxminus R_1 \triangleq \mathrm{Log}\!\left(R_1^\top R_2\right) = \log\!\left(R_1^\top R_2\right)^\vee""",
             caption = "Right manifold perturbation and difference. The norm ‖R₂ ⊟ R₁‖ is the exact geodesic angle (shortest rotation) separating R₁ and R₂."
         ),
         TextbookBlock.Prose(
-            """Furthermore, if you track the rotation vector \(\boldsymbol{\phi}(t) = \log(R(t))\) inside the \(\pi\)-ball as the phone rotates, its time derivative \(\dot{\boldsymbol{\phi}}\) is **not** equal to \(\boldsymbol{\omega}_B\) once \(\theta\) is large! They are linked by the **inverse right Jacobian** \(J_r^{-1}(\boldsymbol{\phi})\):"""
+            """Furthermore, if you track the rotation vector \(\boldsymbol{\phi}(t) = \mathrm{Log}(R(t))\) inside the \(\pi\)-ball as the phone rotates, its time derivative \(\dot{\boldsymbol{\phi}}\) is **not** equal to \(\boldsymbol{\omega}_B\) once \(\theta\) is large! They are linked by the **inverse right Jacobian** \(J_r^{-1}(\boldsymbol{\phi})\):"""
         ),
         TextbookBlock.Equation(
-            latex = """\dot{\boldsymbol{\phi}} = J_r^{-1}(\boldsymbol{\phi})\,\boldsymbol{\omega}_B, \qquad \exp([\boldsymbol{\phi} + \delta\boldsymbol{\phi}]_\times) \approx \exp([\boldsymbol{\phi}]_\times)\exp([J_r(\boldsymbol{\phi})\,\delta\boldsymbol{\phi}]_\times)""",
+            latex = """\dot{\boldsymbol{\phi}} = J_r^{-1}(\boldsymbol{\phi})\,\boldsymbol{\omega}_B, \qquad \mathrm{Exp}(\boldsymbol{\phi} + \delta\boldsymbol{\phi}) \approx \mathrm{Exp}(\boldsymbol{\phi})\,\mathrm{Exp}\!\left(J_r(\boldsymbol{\phi})\,\delta\boldsymbol{\phi}\right)""",
             caption = "The right Jacobian J_r(φ) translates small perturbations in the global rotation vector into local body-frame tangent steps."
         ),
         TextbookBlock.Derivation(
@@ -176,11 +176,11 @@ Two subtle geometric facts make this ball far richer than ordinary \(\mathbb{R}^
                     equationLatex = """J_r(\boldsymbol{\phi}) = I - \frac{1-\cos\theta}{\theta^2}[\boldsymbol{\phi}]_\times + \frac{\theta - \sin\theta}{\theta^3}[\boldsymbol{\phi}]_\times^2"""
                 ),
                 DerivationStep(
-                    prose = """Its analytical inverse (used to map body angular rate \(\boldsymbol{\omega}_B\) into Lie-algebra velocity \(\dot{\boldsymbol{\phi}} = J_r^{-1}(\boldsymbol{\phi})\boldsymbol{\omega}_B\)) is:""",
-                    equationLatex = """J_r^{-1}(\boldsymbol{\phi}) = I + \frac{1}{2}[\boldsymbol{\phi}]_\times + \left(\frac{1}{\theta^2} - \frac{1+\cos\theta}{2\theta\sin\theta}\right)[\boldsymbol{\phi}]_\times^2"""
+                    prose = """Its analytical inverse (used to map body angular rate \(\boldsymbol{\omega}_B\) into Lie-algebra velocity \(\dot{\boldsymbol{\phi}} = J_r^{-1}(\boldsymbol{\phi})\boldsymbol{\omega}_B\)) can be written in the singularity-free half-angle form using \(\frac{1+\cos\theta}{2\theta\sin\theta} = \frac{\cot(\theta/2)}{2\theta}\):""",
+                    equationLatex = """J_r^{-1}(\boldsymbol{\phi}) = I + \frac{1}{2}[\boldsymbol{\phi}]_\times + \left(\frac{1}{\theta^2} - \frac{\cot(\theta/2)}{2\theta}\right)[\boldsymbol{\phi}]_\times^2"""
                 ),
                 DerivationStep(
-                    prose = """Check the small-angle limit \(\theta \to 0\): both \(J_r(\mathbf{0}) = I\) and \(J_r^{-1}(\mathbf{0}) = I\), so near the identity \(\dot{\boldsymbol{\phi}} \approx \boldsymbol{\omega}_B\). Once \(\theta\) is large (say \(120^\circ\)), applying an angular rate \(\boldsymbol{\omega}_B\) *perpendicular* to \(\boldsymbol{\phi}\) causes \(\dot{\boldsymbol{\phi}}\) to deflect both sideways (the \(\frac{1}{2}[\boldsymbol{\phi}]_\times\) term) and outward in magnitude!"""
+                    prose = """Notice that \(J_r^{-1}(\boldsymbol{\phi})\) remains completely **smooth and finite at \(\theta = \pi\)** (where \(\cot(\pi/2) = 0\), giving \(J_r^{-1}(\pi\mathbf{u}) = I + \frac{\pi}{2}[\mathbf{u}]_\times + [\mathbf{u}]_\times^2\)); singularities occur only at \(\theta = 2\pi k\) (\(k \ge 1\)). Near \(\theta \to 0\), \(J_r(\mathbf{0}) = J_r^{-1}(\mathbf{0}) = I\), so \(\dot{\boldsymbol{\phi}} \approx \boldsymbol{\omega}_B\), whereas at large \(\theta\) (e.g. \(120^\circ\)) applying \(\boldsymbol{\omega}_B\) *perpendicular* to \(\boldsymbol{\phi}\) deflects \(\dot{\boldsymbol{\phi}}\) both sideways and outward in magnitude!"""
                 )
             )
         ),
@@ -196,7 +196,7 @@ Two subtle geometric facts make this ball far richer than ordinary \(\mathbb{R}^
         // 2.6
         TextbookBlock.Heading("2.6", "Non-Commutativity, Lie Brackets & Coning Error (BCH)"),
         TextbookBlock.Prose(
-            """Suppose an embedded flight controller or robot samples its gyro at \(400\text{ Hz}\), integrates the raw gyro increments over a coarse window \(\Delta\boldsymbol{\theta} = \sum_i \boldsymbol{\omega}_i \delta t_i\), and updates its orientation once at \(10\text{ Hz}\) via \(R_{\text{coarse}} \leftarrow R_{\text{coarse}}\exp([\Delta\boldsymbol{\theta}]_\times)\).
+            """Suppose an embedded flight controller or robot samples its gyro at \(400\text{ Hz}\), integrates the raw gyro increments over a coarse window \(\Delta\boldsymbol{\theta} = \sum_i \boldsymbol{\omega}_i \delta t_i\), and updates its orientation once at \(10\text{ Hz}\) via \(R_{\text{coarse}} \leftarrow R_{\text{coarse}}\,\mathrm{Exp}(\Delta\boldsymbol{\theta})\).
 
 Is that exact? The **Baker–Campbell–Hausdorff (BCH)** formula gives the exact answer for combining two matrix exponentials:"""
         ),
@@ -217,12 +217,12 @@ Is that exact? The **Baker–Campbell–Hausdorff (BCH)** formula gives the exac
                 ),
                 DerivationStep(
                     prose = """Now apply BCH to two sequential gyro steps \(\mathbf{a} = \boldsymbol{\omega}_1 \delta t\) and \(\mathbf{b} = \boldsymbol{\omega}_2 \delta t\):""",
-                    equationLatex = """\exp([\boldsymbol{\omega}_1\delta t]_\times)\exp([\boldsymbol{\omega}_2\delta t]_\times) \approx \exp\!\left(\left[\,(\boldsymbol{\omega}_1 + \boldsymbol{\omega}_2)\delta t + \tfrac{1}{2}(\boldsymbol{\omega}_1 \times \boldsymbol{\omega}_2)\delta t^2\,\right]_\times\right)"""
+                    equationLatex = """\mathrm{Exp}(\boldsymbol{\omega}_1\delta t)\,\mathrm{Exp}(\boldsymbol{\omega}_2\delta t) \approx \mathrm{Exp}\!\left(\,(\boldsymbol{\omega}_1 + \boldsymbol{\omega}_2)\delta t + \tfrac{1}{2}(\boldsymbol{\omega}_1 \times \boldsymbol{\omega}_2)\delta t^2\,\right)"""
                 ),
                 DerivationStep(
                     prose = """Look at that extra term \(\frac{1}{2}(\boldsymbol{\omega}_1 \times \boldsymbol{\omega}_2)\delta t^2\)!
 • If you rotate about a **single fixed axis**, \(\boldsymbol{\omega}_1 \parallel \boldsymbol{\omega}_2 \implies \boldsymbol{\omega}_1 \times \boldsymbol{\omega}_2 = \mathbf{0}\), so coarse averaging is **100% exact**!
-• If you wobble the phone in a **coning circle** (oscillating pitch \(\omega_x\) and roll \(\omega_y\) \(90^\circ\) out of phase), \(\boldsymbol{\omega}_1 \times \boldsymbol{\omega}_2\) points **steadily along \(+Z\)** on every single cycle! Dropping that Lie-bracket term makes the coarse integrator drift systematically in yaw—the classic inertial navigation **coning error**."""
+• If you wobble the phone in a **coning circle** (oscillating roll \(\omega_x\) and pitch \(\omega_y\) \(90^\circ\) out of phase), \(\boldsymbol{\omega}_1 \times \boldsymbol{\omega}_2\) points **steadily along \(+Z\)** on every single cycle! Dropping that Lie-bracket term makes the coarse integrator drift systematically in yaw—the classic inertial navigation **coning error**."""
                 )
             )
         ),
@@ -230,7 +230,7 @@ Is that exact? The **Baker–Campbell–Hausdorff (BCH)** formula gives the exac
             title = "Measure Commuting (0°) vs. Coning Drift Live",
             prompt = """Open the **Δt Coning** lab, set decimation to **50×**, and tap **Zero Pose**:
 • **Test 1 (Commuting):** Spin the phone back and forth briskly around \(+Z\) only (varying speed!). Notice **Coning Err** stays right at **\(0.00^\circ\)**!
-• **Test 2 (Non-commuting):** Now stir the phone in a quick circular cone (pitch + roll out of phase, like swirling a glass of water). Watch the purple coarse rig drift steadily away in yaw as the ignored \(\frac{1}{2}\boldsymbol{\omega}_1 \times \boldsymbol{\omega}_2\,\Delta t^2\) Lie-bracket error piles up!""",
+• **Test 2 (Non-commuting):** Now stir the phone in a quick circular cone (roll + pitch out of phase, like swirling a glass of water). Watch the purple coarse rig drift steadily away in yaw as the ignored \(\frac{1}{2}\boldsymbol{\omega}_1 \times \boldsymbol{\omega}_2\,\Delta t^2\) Lie-bracket error piles up!""",
             buttonLabel = "Launch Δt Coning Lab",
             targetLabKey = "coning"
         )
@@ -238,15 +238,15 @@ Is that exact? The **Baker–Campbell–Hausdorff (BCH)** formula gives the exac
     selfChecks = listOf(
         SelfCheckQuestion(
             question = """Why can't we integrate rotation matrices with simple first-order Euler matrix addition \(R_{k+1} = R_k + R_k[\boldsymbol{\omega}_k]_\times \Delta t\)?""",
-            answer = """Because \(SO(3)\) is **curved**! Adding a tangent step in ambient \(\mathbb{R}^{3\times 3}\) steps *off* the manifold: \((I + [\boldsymbol{\omega}]_\times\Delta t)^\top(I + [\boldsymbol{\omega}]_\times\Delta t) = I + [\boldsymbol{\omega}]_\times^\top[\boldsymbol{\omega}]_\times \Delta t^2 \neq I\). On every step, the columns stretch and lose orthogonality, inflating \(\det(R) > 1\) and shearing your 3D frame. The exponential map \(\exp([\boldsymbol{\omega}]_\times\Delta t)\) bends the tangent step cleanly back onto the curved surface of \(SO(3)\)."""
+            answer = """Because \(SO(3)\) is **curved**! Adding a tangent step in ambient \(\mathbb{R}^{3\times 3}\) steps *off* the manifold: \((I + [\boldsymbol{\omega}]_\times\Delta t)^\top(I + [\boldsymbol{\omega}]_\times\Delta t) = I + [\boldsymbol{\omega}]_\times^\top[\boldsymbol{\omega}]_\times \Delta t^2 \neq I\). On every step, the columns stretch and lose orthogonality, inflating \(\det(R) > 1\) and shearing your 3D frame. The exponential map \(\mathrm{Exp}(\boldsymbol{\omega}\Delta t)\) bends the tangent step cleanly back onto the curved surface of \(SO(3)\)."""
         ),
         SelfCheckQuestion(
             question = """In the Δt Coning lab at 60× decimation, suppose you spin the phone about \(+Z\), accelerate sharply, brake, and reverse direction—all around \(+Z\). Why is the coning error still zero?""",
-            answer = """Because every angular velocity vector \(\boldsymbol{\omega}_i = [0, 0, \omega_{z,i}]^\top\) is parallel to every other \(\boldsymbol{\omega}_j\)! Therefore every Lie bracket \([\boldsymbol{\omega}_i, \boldsymbol{\omega}_j] = \boldsymbol{\omega}_i \times \boldsymbol{\omega}_j = \mathbf{0}\), every higher BCH commutator vanishes identically, and \(\prod_i \exp([\boldsymbol{\omega}_i]_\times \delta t_i) = \exp\!\left(\sum_i [\boldsymbol{\omega}_i]_\times \delta t_i\right)\) is exact—even when speed varies arbitrarily!"""
+            answer = """Because every angular velocity vector \(\boldsymbol{\omega}_i = [0, 0, \omega_{z,i}]^\top\) is parallel to every other \(\boldsymbol{\omega}_j\)! Therefore every Lie bracket \([\boldsymbol{\omega}_i, \boldsymbol{\omega}_j] = \boldsymbol{\omega}_i \times \boldsymbol{\omega}_j = \mathbf{0}\), every higher BCH commutator vanishes identically, and \(\prod_i \mathrm{Exp}(\boldsymbol{\omega}_i \delta t_i) = \mathrm{Exp}\!\left(\sum_i \boldsymbol{\omega}_i \delta t_i\right)\) is exact—even when speed varies arbitrarily!"""
         ),
         SelfCheckQuestion(
-            question = """Why does the π-ball representation \(\boldsymbol{\phi} = \log(R)\) show a sudden discontinuous jump at \(\theta = 180^\circ\) even though the phone's physical rotation is completely smooth?""",
-            answer = """The discontinuity is a property of the **coordinate chart** \(\log : SO(3) \to B_\pi(0)\), not the physical motion! Because \(+\pi\mathbf{u}\) and \(-\pi\mathbf{u}\) represent the exact same rotation matrix \(R = 2\mathbf{u}\mathbf{u}^\top - I\), the manifold \(SO(3)\) has no boundary—crossing \(180^\circ\) simply wraps seamlessly through the glued antipodal point. This is why we store and propagate state on \(SO(3)\) (or unit quaternions) rather than integrating \(\boldsymbol{\phi}\) directly."""
+            question = """Why does the π-ball representation \(\boldsymbol{\phi} = \mathrm{Log}(R)\) show a sudden discontinuous jump at \(\theta = 180^\circ\) even though the phone's physical rotation is completely smooth?""",
+            answer = """The discontinuity is a property of the **coordinate chart** \(\mathrm{Log} : SO(3) \to B_\pi(0)\), not the physical motion! Because \(+\pi\mathbf{u}\) and \(-\pi\mathbf{u}\) represent the exact same rotation matrix \(R = 2\mathbf{u}\mathbf{u}^\top - I\), the manifold \(SO(3)\) has no boundary—crossing \(180^\circ\) simply wraps seamlessly through the glued antipodal point. This is why we store and propagate state on \(SO(3)\) (or unit quaternions) rather than integrating \(\boldsymbol{\phi}\) directly."""
         )
     )
 )

@@ -273,10 +273,17 @@ class ErrorStateEkf(
         p[2][0], p[2][1], p[2][2]
     )
 
-    /** World ENU-frame 3x3 attitude covariance R_WB * P_{theta,theta} * R_WB^T. */
+    /**
+     * World ENU-frame 3x3 attitude covariance via Adjoint transport:
+     * P_{theta,W} = Ad(R_WB) * P_{theta,B} * Ad(R_WB)^T = R_WB * P_{theta,B} * R_WB^T.
+     */
     fun worldAttitudeCov(): Mat3 = rotation.matrix * bodyAttitudeCov() * rotation.matrix.transpose()
 
-    /** World-frame 1-sigma Roll (X), Pitch (Y), and Yaw (Z) uncertainties in degrees. */
+    /**
+     * World-ENU 1-sigma global tangent uncertainties in degrees:
+     * X = East-axis tilt, Y = North-axis tilt, Z = Yaw (Up).
+     * (East/North tilt coincide with body Roll/Pitch when the phone faces North.)
+     */
     fun worldAttitudeSigmasDeg(): Vec3 {
         val pw = worldAttitudeCov()
         val deg = 180.0 / PI

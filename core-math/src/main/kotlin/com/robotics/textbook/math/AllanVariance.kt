@@ -70,11 +70,15 @@ object AllanVarianceCalculator {
         val meanBias = Vec3(sumX / n, sumY / n, sumZ / n)
 
         val maxM = (n / 3).coerceAtLeast(1)
+        val maxBiasM = (n / 5).coerceAtLeast(1)
         val clusterSizes = logSpacedIntegers(1, maxM, maxPoints)
 
         val points = ArrayList<AllanPoint>(clusterSizes.size)
+        val biasCandidates = ArrayList<AllanPoint>(clusterSizes.size)
         for (m in clusterSizes) {
-            val count = n - 2 * m
+            // IEEE Std 952 overlapping Allan variance uses all (N - 2m + 1) second differences
+            // across cumulative phase samples theta[0..N].
+            val count = n - 2 * m + 1
             if (count <= 0) continue
             val tau = m * tau0
             val denom = 2.0 * tau * tau * count
@@ -90,14 +94,16 @@ object AllanVarianceCalculator {
                 accY += dy * dy
                 accZ += dz * dz
             }
-            points.add(
-                AllanPoint(
-                    tauSec = tau,
-                    adevX = sqrt(accX / denom),
-                    adevY = sqrt(accY / denom),
-                    adevZ = sqrt(accZ / denom)
-                )
+            val pt = AllanPoint(
+                tauSec = tau,
+                adevX = sqrt(accX / denom),
+                adevY = sqrt(accY / denom),
+                adevZ = sqrt(accZ / denom)
             )
+            points.add(pt)
+            if (m <= maxBiasM) {
+                biasCandidates.add(pt)
+            }
         }
 
         if (points.isEmpty()) return null
@@ -115,10 +121,11 @@ object AllanVarianceCalculator {
         }
         val whiteNoise = Vec3(nx / earlyPoints.size, ny / earlyPoints.size, nz / earlyPoints.size)
 
-        // Bias instability = min_tau(sigma_A(tau)) / 0.664
-        val minX = points.minOf { it.adevX } / BIAS_INSTABILITY_FACTOR
-        val minY = points.minOf { it.adevY } / BIAS_INSTABILITY_FACTOR
-        val minZ = points.minOf { it.adevZ } / BIAS_INSTABILITY_FACTOR
+        // Bias instability = min_tau(sigma_A(tau)) / 0.664 over clusters with >= 5 independent intervals
+        val floorPool = biasCandidates.ifEmpty { points }
+        val minX = floorPool.minOf { it.adevX } / BIAS_INSTABILITY_FACTOR
+        val minY = floorPool.minOf { it.adevY } / BIAS_INSTABILITY_FACTOR
+        val minZ = floorPool.minOf { it.adevZ } / BIAS_INSTABILITY_FACTOR
 
         return AllanAnalysisResult(
             points = points,

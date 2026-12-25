@@ -2,7 +2,6 @@ package com.robotics.textbook.math
 
 import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.acos
 import kotlin.math.asin
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -37,53 +36,60 @@ value class SO3(val matrix: Mat3) {
 
     /**
      * Logarithm map SO(3) -> R^3 (rotation vector phi = theta * u with theta in [0, pi]).
-     * Handles both small angles (theta -> 0) and angles near pi cleanly.
+     * Uses atan2(||R^v||, (tr(R)-1)/2) for full double precision near both theta -> 0 and theta -> pi.
      */
     fun log(): Vec3 {
+        val vee = matrix.vee()
+        val sinTheta = vee.norm()
         val cosTheta = ((matrix.trace() - 1.0) * 0.5).coerceIn(-1.0, 1.0)
-        val theta = acos(cosTheta)
+        val theta = atan2(sinTheta, cosTheta)
 
-        if (theta < 1e-7) {
-            // Near identity: (theta / (2 sin(theta))) ~ 0.5 * (1 + theta^2 / 6)
-            val scale = 1.0 + (theta * theta) / 6.0
-            return matrix.vee() * scale
+        if (theta < 1e-4) {
+            val thetaSq = theta * theta
+            // Near identity: theta / sin(theta) = 1 + theta^2/6 + 7*theta^4/360 + O(theta^6)
+            val scale = 1.0 + thetaSq / 6.0 + (7.0 * thetaSq * thetaSq) / 360.0
+            return vee * scale
         }
 
         if (PI - theta < 1e-4) {
-            // Near pi: sin(theta) -> 0, so extract axis from symmetric part R + I ~ 2 u u^T
-            val xx = ((matrix.m00 + 1.0) * 0.5).coerceAtLeast(0.0)
-            val yy = ((matrix.m11 + 1.0) * 0.5).coerceAtLeast(0.0)
-            val zz = ((matrix.m22 + 1.0) * 0.5).coerceAtLeast(0.0)
+            // Near pi: extract unit axis from exact symmetric identity
+            // 0.5 * (R + R^T) - cos(theta) * I = (1 - cos(theta)) * u * u^T
+            val denom = (1.0 - cosTheta).coerceAtLeast(1e-12)
+            val xx = ((matrix.m00 - cosTheta) / denom).coerceAtLeast(0.0)
+            val yy = ((matrix.m11 - cosTheta) / denom).coerceAtLeast(0.0)
+            val zz = ((matrix.m22 - cosTheta) / denom).coerceAtLeast(0.0)
+            val sym01 = 0.5 * (matrix.m01 + matrix.m10) / denom
+            val sym02 = 0.5 * (matrix.m02 + matrix.m20) / denom
+            val sym12 = 0.5 * (matrix.m12 + matrix.m21) / denom
 
-            var ux: Double
-            var uy: Double
-            var uz: Double
+            val ux: Double
+            val uy: Double
+            val uz: Double
             when {
                 xx >= yy && xx >= zz -> {
                     ux = sqrt(xx)
-                    uy = (matrix.m01 + matrix.m10) / (4.0 * ux)
-                    uz = (matrix.m02 + matrix.m20) / (4.0 * ux)
+                    uy = sym01 / ux
+                    uz = sym02 / ux
                 }
                 yy >= xx && yy >= zz -> {
                     uy = sqrt(yy)
-                    ux = (matrix.m01 + matrix.m10) / (4.0 * uy)
-                    uz = (matrix.m12 + matrix.m21) / (4.0 * uy)
+                    ux = sym01 / uy
+                    uz = sym12 / uy
                 }
                 else -> {
                     uz = sqrt(zz)
-                    ux = (matrix.m02 + matrix.m20) / (4.0 * uz)
-                    uy = (matrix.m12 + matrix.m21) / (4.0 * uz)
+                    ux = sym02 / uz
+                    uy = sym12 / uz
                 }
             }
             val axis = Vec3(ux, uy, uz).normalized()
-            // Resolve sign using vee(R) if sin(theta) is still non-negligible
-            val vee = matrix.vee()
+            // Resolve sign using vee(R) when sin(theta) is non-negligible
             val signedAxis = if ((axis dot vee) < 0.0) -axis else axis
             return signedAxis * theta
         }
 
-        val scale = theta / sin(theta)
-        return matrix.vee() * scale
+        val scale = theta / sinTheta
+        return vee * scale
     }
 
     /**
@@ -118,7 +124,7 @@ value class SO3(val matrix: Mat3) {
 
         /**
          * Exponential map R^3 -> SO(3) via Rodrigues' formula:
-         * exp([phi]_x) = I + (sin(theta)/theta)[phi]_x + ((1 - cos(theta))/theta^2)[phi]_x^2
+         * Exp(phi) = exp([phi]_x) = I + (sin(theta)/theta)[phi]_x + ((1 - cos(theta))/theta^2)[phi]_x^2
          */
         fun exp(phi: Vec3): SO3 {
             val thetaSq = phi.normSq()
@@ -127,20 +133,23 @@ value class SO3(val matrix: Mat3) {
 
             val a: Double
             val b: Double
-            if (thetaSq < 1e-12) {
-                a = 1.0 - thetaSq / 6.0 + (thetaSq * thetaSq) / 120.0
-                b = 0.5 - thetaSq / 24.0 + (thetaSq * thetaSq) / 720.0
+            if (thetaSq < 2.5e-3) {
+                val theta4 = thetaSq * thetaSq
+                val theta6 = theta4 * thetaSq
+                a = 1.0 - thetaSq / 6.0 + theta4 / 120.0 - theta6 / 5040.0
+                b = 0.5 - thetaSq / 24.0 + theta4 / 720.0 - theta6 / 40320.0
             } else {
                 val theta = sqrt(thetaSq)
+                val halfSin = sin(0.5 * theta)
                 a = sin(theta) / theta
-                b = (1.0 - cos(theta)) / thetaSq
+                b = (2.0 * halfSin * halfSin) / thetaSq
             }
             return SO3(Mat3.IDENTITY + hat * a + hatSq * b)
         }
 
         /**
          * Right Jacobian Jr(phi) of SO(3) satisfying:
-         * exp(phi + delta) ~ exp(phi) * exp(Jr(phi) * delta).
+         * Exp(phi + delta) ~ Exp(phi) * Exp(Jr(phi) * delta).
          */
         fun rightJacobian(phi: Vec3): Mat3 {
             val thetaSq = phi.normSq()
@@ -149,12 +158,15 @@ value class SO3(val matrix: Mat3) {
 
             val a: Double
             val b: Double
-            if (thetaSq < 1e-12) {
-                a = 0.5 - thetaSq / 24.0
-                b = 1.0 / 6.0 - thetaSq / 120.0
+            if (thetaSq < 2.5e-3) {
+                val theta4 = thetaSq * thetaSq
+                val theta6 = theta4 * thetaSq
+                a = 0.5 - thetaSq / 24.0 + theta4 / 720.0 - theta6 / 40320.0
+                b = 1.0 / 6.0 - thetaSq / 120.0 + theta4 / 5040.0 - theta6 / 362880.0
             } else {
                 val theta = sqrt(thetaSq)
-                a = (1.0 - cos(theta)) / thetaSq
+                val halfSin = sin(0.5 * theta)
+                a = (2.0 * halfSin * halfSin) / thetaSq
                 b = (theta - sin(theta)) / (thetaSq * theta)
             }
             return Mat3.IDENTITY - hat * a + hatSq * b
@@ -165,19 +177,29 @@ value class SO3(val matrix: Mat3) {
 
         /**
          * Inverse right Jacobian Jr^-1(phi) of SO(3).
+         * Smooth and invertible everywhere on the pi-ball (||phi|| <= pi); singularities occur
+         * only at ||phi|| = 2*pi*k (k >= 1).
          */
         fun rightJacobianInv(phi: Vec3): Mat3 {
             val thetaSq = phi.normSq()
             val hat = phi.hat()
             val hatSq = hat * hat
 
-            val b: Double = if (thetaSq < 1e-12) {
-                1.0 / 12.0 + thetaSq / 720.0
+            val b: Double = if (thetaSq < 2.5e-3) {
+                val theta4 = thetaSq * thetaSq
+                val theta6 = theta4 * thetaSq
+                1.0 / 12.0 + thetaSq / 720.0 + theta4 / 30240.0 + theta6 / 1209600.0
             } else {
                 val theta = sqrt(thetaSq)
                 val halfTheta = 0.5 * theta
-                val cotHalf = cos(halfTheta) / sin(halfTheta)
-                (1.0 - halfTheta * cotHalf) / thetaSq
+                val sinHalf = sin(halfTheta)
+                if (abs(sinHalf) < 1e-12) {
+                    // Guard against singular shell ||phi|| = 2*pi*k (k >= 1)
+                    0.0
+                } else {
+                    val cotHalf = cos(halfTheta) / sinHalf
+                    (1.0 - halfTheta * cotHalf) / thetaSq
+                }
             }
             return Mat3.IDENTITY + hat * 0.5 + hatSq * b
         }

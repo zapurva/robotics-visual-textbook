@@ -81,13 +81,13 @@ Sensor errors split cleanly into two families:
 David Allan (1966) solved this by comparing **adjacent cluster averages** of duration \(\tau = m\tau_0\). Using cumulative integrated angles \(\theta_k = \tau_0 \sum_{j=0}^{k-1} \tilde{\omega}_j\), the **overlapping Allan variance** (IEEE Std 952) is:"""
         ),
         TextbookBlock.Equation(
-            latex = """\sigma_A^2(\tau) = \frac{1}{2\tau^2 (N_{\text{s}} - 2m)} \sum_{k=0}^{N_{\text{s}} - 2m - 1} \left(\theta_{k+2m} - 2\theta_{k+m} + \theta_k\right)^2""",
-            caption = "Overlapping Allan variance: measures how much consecutive τ-second averages differ from one another."
+            latex = """\sigma_A^2(\tau) = \frac{1}{2\tau^2 (N_{\text{s}} - 2m + 1)} \sum_{k=0}^{N_{\text{s}} - 2m} \left(\theta_{k+2m} - 2\theta_{k+m} + \theta_k\right)^2""",
+            caption = "Overlapping Allan variance (IEEE Std 952): uses all N_s − 2m + 1 overlapping second differences of the cumulative angle θ."
         ),
         TextbookBlock.Prose(
             """Plotting \(\log_{10} \sigma_A(\tau)\) versus \(\log_{10} \tau\) reveals a classic U-shaped "bucket" whose **slopes uniquely fingerprint every stochastic noise process** inside your MEMS chip:
 • **Slope \(-1/2\) (short \(\tau\)):** White rate noise (ARW). Averaging over longer \(\tau\) beats down white noise as \(\sigma_A(\tau) = N / \sqrt{\tau}\). Reading the line at \(\tau = 1\text{ s}\) directly yields \(N\)!
-• **Slope \(0\) (bottom of bucket):** Flicker **Bias Instability** \(B\). Beyond an optimal averaging time \(\tau^*\), averaging longer stops helping because \(1/f\) electronics noise floors the curve at \(\sigma_{A,\min} \approx 0.664\,B\).
+• **Slope \(0\) (bottom of bucket):** Flicker **Bias Instability** \(B\). Beyond an optimal averaging time \(\tau^*\), averaging longer stops helping because \(1/f\) electronics noise floors the curve at \(\sigma_{A,\min} \approx 0.664\,B\) (on short \(15\text{–}30\text{ s}\) captures, \(\sigma_{A,\min}/0.664\) gives an upper bound on \(B\)).
 • **Slope \(+1/2\) (long \(\tau\)):** **Rate Random Walk** \(K\) (\(\sigma_A(\tau) = K\sqrt{\tau/3}\))—the bias itself wanders away over minutes/hours."""
         ),
         TextbookBlock.Derivation(
