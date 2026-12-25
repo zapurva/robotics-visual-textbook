@@ -18,7 +18,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
@@ -67,7 +66,9 @@ import com.robotics.textbook.ui.components.LatexFormulaCard
 import com.robotics.textbook.ui.components.SensorAvailabilityBanner
 import com.robotics.textbook.ui.components.TextbookReaderView
 import com.robotics.textbook.ui.theme.LabColors
+import com.robotics.textbook.ui.theme.LabIcons
 import kotlin.math.PI
+import java.util.Locale
 
 private enum class Chapter4Tab(val label: String) {
     READ("Read"),
@@ -253,7 +254,7 @@ fun Chapter4Screen(
                             text = when {
                                 !isLabTab -> "Standalone Textbook • Tap derivations to expand"
                                 paused -> "PAUSED — Drag to inspect 3D"
-                                else -> "LIVE • Accel ${"%.0f".format(snapshot.accelHz)} Hz • Mag ${"%.0f".format(snapshot.magHz)} Hz"
+                                else -> "LIVE • Accel ${"%.0f".format(Locale.US, snapshot.accelHz)} Hz • Mag ${"%.0f".format(Locale.US, snapshot.magHz)} Hz"
                             },
                             color = if (isLabTab && paused) LabColors.Accel else LabColors.TextSecondary,
                             fontSize = 11.sp,
@@ -274,7 +275,7 @@ fun Chapter4Screen(
                             if (!paused) synchronized(vm.gyroLock) { vm.lastTsNs = 0L }
                         }) {
                             Icon(
-                                if (paused) Icons.Default.PlayArrow else Icons.Default.Pause,
+                                if (paused) Icons.Default.PlayArrow else LabIcons.Pause,
                                 contentDescription = if (paused) "Resume" else "Pause",
                                 tint = if (paused) LabColors.Accel else LabColors.TextPrimary
                             )
@@ -318,7 +319,7 @@ fun Chapter4Screen(
                             .clip(RoundedCornerShape(7.dp))
                             .background(if (selected) LabColors.Accent else Color.Transparent)
                             .clickable { activeTab = tab }
-                            .padding(vertical = 8.dp),
+                            .padding(horizontal = 4.dp, vertical = 10.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -326,7 +327,8 @@ fun Chapter4Screen(
                             color = if (selected) LabColors.Background else LabColors.TextSecondary,
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold,
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -397,8 +399,8 @@ fun Chapter4Screen(
                             // Top-right Disturbance Alert Pill
                             val disturbanceAlert = when {
                                 wahbaEst.collinearWarning -> "COLLINEAR VECTORS"
-                                accelShock > 1.8 -> "ACCEL SHOCK ${"%.1f".format(accelShock)} m/s²"
-                                dipResDeg > 8.0 -> "MAG DISTURB ΔI = ${"%.1f".format(dipResDeg)}°"
+                                accelShock > 1.8 -> "ACCEL SHOCK ${"%.1f".format(Locale.US, accelShock)} m/s²"
+                                dipResDeg > 8.0 -> "MAG DISTURB ΔI = ${"%.1f".format(Locale.US, dipResDeg)}°"
                                 else -> null
                             }
                             if (disturbanceAlert != null) {
@@ -469,9 +471,9 @@ fun Chapter4Screen(
                                     val splitDeg = StaticAttitudeSolver.radToDeg((activeTriad.rotation boxminus wahbaEst.rotation).norm())
 
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        MetricCell("Split Angle", "${"%.2f".format(splitDeg)}°", if (splitDeg > 5.0) LabColors.Accel else LabColors.Success)
-                                        MetricCell("Dip I (meas)", "${"%+.1f".format(measDipDeg)}°", LabColors.Gyro)
-                                        MetricCell("Dip ΔI", "${"%.1f".format(dipResDeg)}°", if (dipResDeg > 8.0) LabColors.Danger else LabColors.TextPrimary)
+                                        MetricCell("Split Angle", "${"%.2f".format(Locale.US, splitDeg)}°", if (splitDeg > 5.0) LabColors.Accel else LabColors.Success)
+                                        MetricCell("Dip I (meas)", "${"%+.1f".format(Locale.US, measDipDeg)}°", LabColors.Gyro)
+                                        MetricCell("Dip ΔI", "${"%.1f".format(Locale.US, dipResDeg)}°", if (dipResDeg > 8.0) LabColors.Danger else LabColors.TextPrimary)
                                     }
 
                                     // TRIAD Priority Selector
@@ -530,19 +532,19 @@ fun Chapter4Screen(
                                         verticalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         Text(
-                                            text = "L(R_SVD)   = ${"%.5f".format(wahbaEst.wahbaLoss)}  (global min on SO(3))",
+                                            text = "L(R_SVD)   = ${"%.5f".format(Locale.US, wahbaEst.wahbaLoss)}  (global min on SO(3))",
                                             color = LabColors.Accent,
                                             fontSize = 11.sp,
                                             fontFamily = FontFamily.Monospace
                                         )
                                         Text(
-                                            text = "L(R_TRIAD) = ${"%.5f".format(activeTriad.wahbaLoss)}",
+                                            text = "L(R_TRIAD) = ${"%.5f".format(Locale.US, activeTriad.wahbaLoss)}",
                                             color = LabColors.Accel,
                                             fontSize = 11.sp,
                                             fontFamily = FontFamily.Monospace
                                         )
                                         Text(
-                                            text = "Reference Dip I_ref = ${"%+.1f".format(refDipDeg)}° • |‖f‖ − g| = ${"%.2f".format(accelShock)} m/s²",
+                                            text = "Reference Dip I_ref = ${"%+.1f".format(Locale.US, refDipDeg)}° • |‖f‖ − g| = ${"%.2f".format(Locale.US, accelShock)} m/s²",
                                             color = LabColors.TextSecondary,
                                             fontSize = 11.sp,
                                             fontFamily = FontFamily.Monospace
@@ -565,9 +567,9 @@ fun Chapter4Screen(
                                     val splitDeg = StaticAttitudeSolver.radToDeg((wahbaEst.rotation boxminus gyroRot).norm())
 
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        MetricCell("Split Angle", "${"%.1f".format(splitDeg)}°", if (splitDeg > 8.0) LabColors.Accel else LabColors.Success)
-                                        MetricCell("|‖f‖ − g|", "${"%.2f".format(accelShock)} m/s²", if (accelShock > 1.8) LabColors.Danger else LabColors.TextPrimary)
-                                        MetricCell("Dip ΔI", "${"%.1f".format(dipResDeg)}°", if (dipResDeg > 8.0) LabColors.Danger else LabColors.TextPrimary)
+                                        MetricCell("Split Angle", "${"%.1f".format(Locale.US, splitDeg)}°", if (splitDeg > 8.0) LabColors.Accel else LabColors.Success)
+                                        MetricCell("|‖f‖ − g|", "${"%.2f".format(Locale.US, accelShock)} m/s²", if (accelShock > 1.8) LabColors.Danger else LabColors.TextPrimary)
+                                        MetricCell("Dip ΔI", "${"%.1f".format(Locale.US, dipResDeg)}°", if (dipResDeg > 8.0) LabColors.Danger else LabColors.TextPrimary)
                                     }
 
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

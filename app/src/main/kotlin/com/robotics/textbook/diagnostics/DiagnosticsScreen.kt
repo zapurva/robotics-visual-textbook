@@ -3,6 +3,7 @@ package com.robotics.textbook.diagnostics
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.os.Build
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -19,7 +20,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -40,6 +40,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.robotics.textbook.ui.theme.LabColors
+import com.robotics.textbook.ui.theme.LabIcons
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -53,9 +55,11 @@ fun DiagnosticsScreen(
     val lastCrashTime by CrashStore.lastCrashTime.collectAsState()
 
     fun copyToClipboard(label: String, text: String) {
-        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
         cm.setPrimaryClip(ClipData.newPlainText(label, text))
-        Toast.makeText(context, "Copied $label to clipboard", Toast.LENGTH_SHORT).show()
+        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.S_V2) {
+            Toast.makeText(context, "Copied $label to clipboard", Toast.LENGTH_SHORT).show()
+        }
     }
 
     Scaffold(
@@ -72,7 +76,7 @@ fun DiagnosticsScreen(
                     IconButton(onClick = {
                         copyToClipboard("diagnostics", CrashStore.exportAllText(report.toPlainText()))
                     }) {
-                        Icon(Icons.Default.ContentCopy, contentDescription = "Copy All")
+                        Icon(LabIcons.ContentCopy, contentDescription = "Copy All")
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -94,7 +98,8 @@ fun DiagnosticsScreen(
             item { Spacer(modifier = Modifier.height(4.dp)) }
 
             // Last Crash Card (if any)
-            if (lastCrash != null) {
+            val crash = lastCrash
+            if (crash != null) {
                 item {
                     Column(
                         modifier = Modifier
@@ -116,7 +121,7 @@ fun DiagnosticsScreen(
                                 fontSize = 14.sp
                             )
                             Row {
-                                TextButton(onClick = { copyToClipboard("crash trace", lastCrash!!) }) {
+                                TextButton(onClick = { copyToClipboard("crash trace", crash) }) {
                                     Text("Copy", color = LabColors.Accent)
                                 }
                                 IconButton(onClick = { CrashStore.clearLastCrash() }) {
@@ -125,7 +130,7 @@ fun DiagnosticsScreen(
                             }
                         }
                         Text(
-                            text = lastCrash!!,
+                            text = crash,
                             color = LabColors.TextPrimary,
                             fontSize = 11.sp,
                             fontFamily = FontFamily.Monospace,
@@ -159,7 +164,7 @@ fun DiagnosticsScreen(
                             ) {
                                 Text(s.label, color = LabColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                                 Text(
-                                    text = if (s.present) "${"%.0f".format(s.maxRateHz)} Hz max" else "MISSING",
+                                    text = if (s.present) "${String.format(Locale.US, "%.0f", s.maxRateHz)} Hz max" else "MISSING",
                                     color = if (s.present) LabColors.Success else LabColors.Danger,
                                     fontSize = 12.sp,
                                     fontFamily = FontFamily.Monospace
@@ -167,7 +172,7 @@ fun DiagnosticsScreen(
                             }
                             if (s.present) {
                                 Text(
-                                    text = "${s.name} • ${s.vendor} • range ±${"%.1f".format(s.maxRange)}",
+                                    text = "${s.name} • ${s.vendor} • range ±${String.format(Locale.US, "%.1f", s.maxRange)}",
                                     color = LabColors.TextSecondary,
                                     fontSize = 11.sp
                                 )

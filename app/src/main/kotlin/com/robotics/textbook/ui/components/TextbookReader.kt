@@ -111,7 +111,8 @@ fun TextbookReaderView(
                     allowFileAccess = true
                     allowContentAccess = false
                     blockNetworkLoads = true
-                    builtInZoomControls = false
+                    setSupportZoom(true)
+                    builtInZoomControls = true
                     displayZoomControls = false
                 }
                 webChromeClient = object : WebChromeClient() {
@@ -316,7 +317,7 @@ private fun buildChapterHtml(chapter: TextbookChapter): String {
         <html>
         <head>
           <meta charset="utf-8" />
-          <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+          <meta name="viewport" content="width=device-width, initial-scale=1.0" />
           <link rel="stylesheet" href="katex.min.css" />
           <script src="katex.min.js"></script>
           <script src="contrib/auto-render.min.js"></script>

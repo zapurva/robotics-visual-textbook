@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.sp
 import com.robotics.textbook.math.Vec3
 import com.robotics.textbook.ui.theme.LabColors
 import kotlin.math.abs
+import java.util.Locale
 
 /**
  * Reusable real-time 3-axis (X/Y/Z) oscilloscope plot rendered on Compose Canvas.
@@ -57,7 +58,7 @@ fun SignalPlot(
     }
     val safeLimit = if (yLimit.isFinite() && yLimit > 0f) yLimit.toDouble() else 1.0
     val maxAbs = maxOf(safeLimit, finitePeak).toFloat().coerceAtLeast(1e-3f)
-    val scaleLabel = if (maxAbs < 10f) "±${"%.1f".format(maxAbs)} $unit" else "±${"%.0f".format(maxAbs)} $unit"
+    val scaleLabel = if (maxAbs < 10f) "±${"%.1f".format(Locale.US, maxAbs)} $unit" else "±${"%.0f".format(Locale.US, maxAbs)} $unit"
 
     Box(
         modifier = modifier

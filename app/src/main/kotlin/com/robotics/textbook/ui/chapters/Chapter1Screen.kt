@@ -19,7 +19,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -60,6 +59,8 @@ import com.robotics.textbook.ui.components.SensorAvailabilityBanner
 import com.robotics.textbook.ui.components.SignalPlot
 import com.robotics.textbook.ui.components.TextbookReaderView
 import com.robotics.textbook.ui.theme.LabColors
+import com.robotics.textbook.ui.theme.LabIcons
+import java.util.Locale
 
 private enum class Chapter1Tab(val label: String) {
     READ("Read"),
@@ -143,7 +144,7 @@ fun Chapter1Screen(onBack: () -> Unit) {
                             sensorHub.paused = paused
                         }) {
                             Icon(
-                                if (paused) Icons.Default.PlayArrow else Icons.Default.Pause,
+                                if (paused) Icons.Default.PlayArrow else LabIcons.Pause,
                                 contentDescription = if (paused) "Resume" else "Pause",
                                 tint = if (paused) LabColors.Accel else LabColors.TextPrimary
                             )
@@ -187,14 +188,16 @@ fun Chapter1Screen(onBack: () -> Unit) {
                             .clip(RoundedCornerShape(7.dp))
                             .background(if (selected) LabColors.Accent else Color.Transparent)
                             .clickable { activeTab = tab }
-                            .padding(vertical = 8.dp),
+                            .padding(horizontal = 6.dp, vertical = 10.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = tab.label,
                             color = if (selected) LabColors.Background else LabColors.TextSecondary,
                             fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -431,11 +434,11 @@ private fun VectorReadoutRow(vec: Vec3, hz: Double, unit: String) {
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        StatCell("X", "%+.2f".format(vec.x), LabColors.AxisX)
-        StatCell("Y", "%+.2f".format(vec.y), LabColors.AxisY)
-        StatCell("Z", "%+.2f".format(vec.z), LabColors.AxisZ)
-        StatCell("‖v‖", "%.2f".format(vec.norm()), LabColors.TextPrimary)
-        StatCell("Rate", "${"%.0f".format(hz)} Hz", LabColors.TextSecondary)
+        StatCell("X", "%+.2f".format(Locale.US, vec.x), LabColors.AxisX)
+        StatCell("Y", "%+.2f".format(Locale.US, vec.y), LabColors.AxisY)
+        StatCell("Z", "%+.2f".format(Locale.US, vec.z), LabColors.AxisZ)
+        StatCell("‖v‖", "%.2f".format(Locale.US, vec.norm()), LabColors.TextPrimary)
+        StatCell("Rate", "${"%.0f".format(Locale.US, hz)} Hz", LabColors.TextSecondary)
     }
 }
 

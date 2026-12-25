@@ -18,10 +18,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -68,8 +66,10 @@ import com.robotics.textbook.sensors.ImuSensorHub
 import com.robotics.textbook.ui.components.LatexFormulaCard
 import com.robotics.textbook.ui.components.TextbookReaderView
 import com.robotics.textbook.ui.theme.LabColors
+import com.robotics.textbook.ui.theme.LabIcons
 import kotlin.math.PI
 import kotlin.math.roundToInt
+import java.util.Locale
 
 private enum class Chapter2Tab(val label: String) {
     READ("Read"),
@@ -166,7 +166,12 @@ fun Chapter2Screen(
     }
 
     fun startBiasCalibration() {
+        if (paused) {
+            paused = false
+            sensorHub.paused = false
+        }
         synchronized(engine) {
+            vm.lastTsNs = 0L
             vm.biasSum = Vec3.ZERO
             vm.biasSamples = 0
             vm.biasStartNs = 0L
@@ -175,7 +180,20 @@ fun Chapter2Screen(
         }
     }
 
+    fun cancelBiasCalibrationIfActive() {
+        synchronized(engine) {
+            if (vm.collectingBias) {
+                vm.collectingBias = false
+                vm.biasCalFlow.value = BiasCalUiState(calibrating = false, sampleCount = vm.biasSamples)
+            }
+        }
+    }
+
     val isLabTab = activeTab != Chapter2Tab.READ
+
+    LaunchedEffect(isLabTab) {
+        if (!isLabTab) cancelBiasCalibrationIfActive()
+    }
 
     // Stream full-rate gyro only when on one of the interactive Lab tabs AND RESUMED
     BindSensorHubToLifecycle(
@@ -286,7 +304,7 @@ fun Chapter2Screen(
                             text = when {
                                 !isLabTab -> "Standalone Textbook • Tap derivations to expand"
                                 paused -> "PAUSED — Drag to inspect 3D"
-                                else -> "LIVE • Gyro ${"%.0f".format(sensorSnapshot.gyroHz)} Hz"
+                                else -> "LIVE • Gyro ${"%.0f".format(Locale.US, sensorSnapshot.gyroHz)} Hz"
                             },
                             color = if (isLabTab && paused) LabColors.Accel else LabColors.TextSecondary,
                             fontSize = 11.sp,
@@ -304,18 +322,20 @@ fun Chapter2Screen(
                         IconButton(onClick = {
                             paused = !paused
                             sensorHub.paused = paused
-                            if (!paused) {
+                            if (paused) {
+                                cancelBiasCalibrationIfActive()
+                            } else {
                                 synchronized(engine) { vm.lastTsNs = 0L }
                             }
                         }) {
                             Icon(
-                                if (paused) Icons.Default.PlayArrow else Icons.Default.Pause,
+                                if (paused) Icons.Default.PlayArrow else LabIcons.Pause,
                                 contentDescription = if (paused) "Resume" else "Pause",
                                 tint = if (paused) LabColors.Accel else LabColors.TextPrimary
                             )
                         }
                         IconButton(onClick = { resetIntegrators() }) {
-                            Icon(Icons.Default.RestartAlt, contentDescription = "Zero Pose", tint = LabColors.TextPrimary)
+                            Icon(LabIcons.RestartAlt, contentDescription = "Zero Pose", tint = LabColors.TextPrimary)
                         }
                         IconButton(onClick = { renderer.camera.reset() }) {
                             Icon(Icons.Default.Refresh, contentDescription = "Reset Camera")
@@ -356,7 +376,7 @@ fun Chapter2Screen(
                             .clip(RoundedCornerShape(7.dp))
                             .background(if (selected) LabColors.Accent else Color.Transparent)
                             .clickable { activeTab = tab }
-                            .padding(vertical = 8.dp),
+                            .padding(horizontal = 4.dp, vertical = 10.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -364,7 +384,8 @@ fun Chapter2Screen(
                             color = if (selected) LabColors.Background else LabColors.TextSecondary,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -462,7 +483,7 @@ fun Chapter2Screen(
 
                             if (activeTab == Chapter2Tab.EULER_VS_SO3 && labState.nearGimbalLock) {
                                 Text(
-                                    text = "GIMBAL LOCK! sec(θ) = ${"%.1f".format(labState.secPitch)}×",
+                                    text = "GIMBAL LOCK! sec(θ) = ${"%.1f".format(Locale.US, labState.secPitch)}×",
                                     color = LabColors.TextPrimary,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
@@ -567,7 +588,7 @@ fun Chapter2Screen(
 
                                 if (biasCount > 0 || labState.gyroBias.norm() > 0.0) {
                                     Text(
-                                        text = "Active gyro bias b_g = (${"%+.4f".format(labState.gyroBias.x)}, ${"%+.4f".format(labState.gyroBias.y)}, ${"%+.4f".format(labState.gyroBias.z)}) rad/s",
+                                        text = "Active gyro bias b_g = (${"%+.4f".format(Locale.US, labState.gyroBias.x)}, ${"%+.4f".format(Locale.US, labState.gyroBias.y)}, ${"%+.4f".format(Locale.US, labState.gyroBias.z)}) rad/s",
                                         color = LabColors.TextSecondary,
                                         fontSize = 10.5.sp,
                                         fontFamily = FontFamily.Monospace
@@ -603,9 +624,9 @@ private fun EulerComparisonPanel(state: ManifoldLabState) {
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        MetricBox("Geodesic Err", "${"%.2f".format(errDeg)}°", errColor)
-        MetricBox("|sec θ|", "${"%.2f".format(state.secPitch)}×", secColor)
-        MetricBox("‖RᵀR − I‖", "%.1e".format(state.orthogonalityError), LabColors.Accent)
+        MetricBox("Geodesic Err", "${"%.2f".format(Locale.US, errDeg)}°", errColor)
+        MetricBox("|sec θ|", "${"%.2f".format(Locale.US, state.secPitch)}×", secColor)
+        MetricBox("‖RᵀR − I‖", "%.1e".format(Locale.US, state.orthogonalityError), LabColors.Accent)
     }
 
     Column(
@@ -631,9 +652,9 @@ private fun EulerComparisonPanel(state: ManifoldLabState) {
 private fun EulerRow(label: String, r: Double, p: Double, y: Double, labelColor: Color) {
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(label, color = labelColor, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1.1f))
-        Text("%+.1f°".format(r), color = LabColors.TextPrimary, fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1f))
-        Text("%+.1f°".format(p), color = LabColors.TextPrimary, fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1f))
-        Text("%+.1f°".format(y), color = LabColors.TextPrimary, fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1f))
+        Text("%+.1f°".format(Locale.US, r), color = LabColors.TextPrimary, fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1f))
+        Text("%+.1f°".format(Locale.US, p), color = LabColors.TextPrimary, fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1f))
+        Text("%+.1f°".format(Locale.US, y), color = LabColors.TextPrimary, fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1f))
     }
 }
 
@@ -648,9 +669,9 @@ private fun LieAlgebraBallPanel(state: ManifoldLabState) {
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        MetricBox("θ = ‖φ‖", "${"%.1f".format(thetaDeg)}°", LabColors.Gyro)
+        MetricBox("θ = ‖φ‖", "${"%.1f".format(Locale.US, thetaDeg)}°", LabColors.Gyro)
         MetricBox("π-Jumps", "${state.antipodalJumpCount}", LabColors.Accel)
-        MetricBox("‖φ̇ − ω‖", "${"%.2f".format(jacDiff)} r/s", LabColors.Mag)
+        MetricBox("‖φ̇ − ω‖", "${"%.2f".format(Locale.US, jacDiff)} r/s", LabColors.Mag)
     }
 
     Column(
@@ -662,19 +683,19 @@ private fun LieAlgebraBallPanel(state: ManifoldLabState) {
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Text(
-            text = "φ = log(R) = (${"%+.3f".format(state.phiLog.x)}, ${"%+.3f".format(state.phiLog.y)}, ${"%+.3f".format(state.phiLog.z)}) rad",
+            text = "φ = log(R) = (${"%+.3f".format(Locale.US, state.phiLog.x)}, ${"%+.3f".format(Locale.US, state.phiLog.y)}, ${"%+.3f".format(Locale.US, state.phiLog.z)}) rad",
             color = LabColors.Gyro,
             fontSize = 11.5.sp,
             fontFamily = FontFamily.Monospace
         )
         Text(
-            text = "Axis u     = (${"%+.2f".format(axis.x)}, ${"%+.2f".format(axis.y)}, ${"%+.2f".format(axis.z)})",
+            text = "Axis u     = (${"%+.2f".format(Locale.US, axis.x)}, ${"%+.2f".format(Locale.US, axis.y)}, ${"%+.2f".format(Locale.US, axis.z)})",
             color = LabColors.TextSecondary,
             fontSize = 11.5.sp,
             fontFamily = FontFamily.Monospace
         )
         Text(
-            text = "φ̇ = Jr⁻¹ω  = (${"%+.2f".format(state.phiDot.x)}, ${"%+.2f".format(state.phiDot.y)}, ${"%+.2f".format(state.phiDot.z)}) rad/s",
+            text = "φ̇ = Jr⁻¹ω  = (${"%+.2f".format(Locale.US, state.phiDot.x)}, ${"%+.2f".format(Locale.US, state.phiDot.y)}, ${"%+.2f".format(Locale.US, state.phiDot.z)}) rad/s",
             color = LabColors.Accel,
             fontSize = 11.5.sp,
             fontFamily = FontFamily.Monospace
@@ -702,9 +723,9 @@ private fun ConingDecimationPanel(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        MetricBox("Coning Err", "${"%.2f".format(errDeg)}°", errColor)
-        MetricBox("Step ΔT", "${"%.0f".format(state.coarseWindowMs)} ms", LabColors.Mag)
-        MetricBox("Coarse Rate", "${"%.1f".format(effectiveHz)} Hz", LabColors.Accent)
+        MetricBox("Coning Err", "${"%.2f".format(Locale.US, errDeg)}°", errColor)
+        MetricBox("Step ΔT", "${"%.0f".format(Locale.US, state.coarseWindowMs)} ms", LabColors.Mag)
+        MetricBox("Coarse Rate", "${"%.1f".format(Locale.US, effectiveHz)} Hz", LabColors.Accent)
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
