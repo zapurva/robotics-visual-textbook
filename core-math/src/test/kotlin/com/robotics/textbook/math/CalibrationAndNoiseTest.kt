@@ -149,4 +149,60 @@ class CalibrationAndNoiseTest {
         val indefinite = Mat3(1.0, 0.0, 0.0, 0.0, -2.0, 0.0, 0.0, 0.0, 3.0)
         assertTrue(LinearAlgebra.symmetricMatrixSqrt(indefinite) == null)
     }
+
+    @Test
+    fun jacobiSvd3x3HandlesIllConditionedRankDeficientAndNegativeDetMatrices() {
+        val uTrue = SO3.exp(Vec3(0.7, -0.4, 1.2)).matrix
+        val vTrue = SO3.exp(Vec3(-0.9, 0.5, 0.3)).matrix
+
+        // 1. Severely ill-conditioned matrix (kappa = 1e9) where normal equations B^T B lose s2 completely
+        val sIll = Mat3(1.0, 0.0, 0.0, 0.0, 1e-4, 0.0, 0.0, 0.0, 1e-9)
+        val bIll = uTrue * sIll * vTrue.transpose()
+        val svdIll = LinearAlgebra.svd3x3(bIll)
+        val reconIll = svdIll.u * Mat3(
+            svdIll.singularValues.x, 0.0, 0.0,
+            0.0, svdIll.singularValues.y, 0.0,
+            0.0, 0.0, svdIll.singularValues.z
+        ) * svdIll.v.transpose()
+
+        assertEquals(0.0, (reconIll - bIll).frobeniusNormSq(), 1e-24)
+        assertEquals(0.0, (svdIll.u.transpose() * svdIll.u - Mat3.IDENTITY).frobeniusNormSq(), 1e-24)
+        assertEquals(0.0, (svdIll.v.transpose() * svdIll.v - Mat3.IDENTITY).frobeniusNormSq(), 1e-24)
+        assertEquals(1.0, svdIll.v.det(), 1e-12)
+        assertEquals(1.0, svdIll.singularValues.x, 1e-12)
+        assertEquals(1e-4, svdIll.singularValues.y, 1e-12)
+        // Smallest singular value 1e-9 recovered to < 1e-6 relative error (impossible with B^T B!)
+        assertEquals(1e-9, svdIll.singularValues.z, 1e-14)
+
+        // 2. Negative-determinant ill-conditioned matrix (reflection)
+        val reflect = Mat3(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, -1.0)
+        val bRef = (uTrue * reflect) * Mat3(5.0, 0.0, 0.0, 0.0, 1e-3, 0.0, 0.0, 0.0, 2e-9) * vTrue.transpose()
+        val svdRef = LinearAlgebra.svd3x3(bRef)
+        val reconRef = svdRef.u * Mat3(
+            svdRef.singularValues.x, 0.0, 0.0,
+            0.0, svdRef.singularValues.y, 0.0,
+            0.0, 0.0, svdRef.singularValues.z
+        ) * svdRef.v.transpose()
+        assertEquals(0.0, (reconRef - bRef).frobeniusNormSq(), 1e-22)
+        assertEquals(1.0, svdRef.v.det(), 1e-12)
+        assertEquals(-1.0, svdRef.u.det(), 1e-12)
+        assertEquals(2e-9, svdRef.singularValues.z, 1e-14)
+
+        // 3. Rank-1 and Zero matrices
+        val rank1 = Mat3(1.0, 2.0, 3.0, 2.0, 4.0, 6.0, 3.0, 6.0, 9.0)
+        val svdR1 = LinearAlgebra.svd3x3(rank1)
+        val reconR1 = svdR1.u * Mat3(
+            svdR1.singularValues.x, 0.0, 0.0,
+            0.0, svdR1.singularValues.y, 0.0,
+            0.0, 0.0, svdR1.singularValues.z
+        ) * svdR1.v.transpose()
+        assertEquals(0.0, (reconR1 - rank1).frobeniusNormSq(), 1e-22)
+        assertEquals(14.0, svdR1.singularValues.x, 1e-12)
+        assertEquals(0.0, svdR1.singularValues.y, 1e-12)
+        assertEquals(0.0, svdR1.singularValues.z, 1e-12)
+
+        val svdZero = LinearAlgebra.svd3x3(Mat3.ZERO)
+        assertEquals(0.0, svdZero.singularValues.norm(), 1e-15)
+        assertEquals(1.0, svdZero.v.det(), 1e-12)
+    }
 }

@@ -219,4 +219,120 @@ class ManifoldFiltersTest {
         val errDeg = StaticAttitudeSolver.radToDeg((ekf.rotation boxminus trueR).norm())
         assertTrue("Expected zero attitude corruption under gated shock, got $errDeg deg", errDeg < 0.01)
     }
+
+    @Test
+    fun exactRightJacobianCouplingInPredictMatchesFiniteDifference() {
+        val omega = Vec3(1.5, -1.2, 0.9)
+        val dt = 0.4 // large ||omega * dt|| ~ 0.85 rad so Jr(omega*dt) differs substantially from I
+        val phi = omega * dt
+        val jr = SO3.rightJacobian(phi)
+        val expectedFtb = jr * (-dt)
+
+        // Compare P_{theta,theta} propagated purely from initial isotropic bias variance sigma_b^2 I
+        val sigmaB = 0.2
+        val ekf = ErrorStateEkf(gyroNoiseSigma = 0.0, biasWalkSigma = 0.0)
+        ekf.reset(
+            initialRotation = SO3.IDENTITY,
+            initAttitudeSigmaRad = 0.0,
+            initBiasSigmaRadPerSec = sigmaB
+        )
+        ekf.predict(omega, dt)
+        val pThetaAfter = ekf.bodyAttitudeCov()
+        val expectedPTheta = (expectedFtb * expectedFtb.transpose()) * (sigmaB * sigmaB)
+        val firstOrderApproxP = Mat3.IDENTITY * (dt * dt * sigmaB * sigmaB)
+
+        assertTrue(
+            "Expected P_theta from bias propagation to match Jr(omega*dt) * Jr(omega*dt)^T * dt^2 * sigma_b^2",
+            (pThetaAfter - expectedPTheta).frobeniusNormSq() < 1e-12
+        )
+        assertTrue(
+            "Test must distinguish exact Jr(omega*dt) from first-order I_3 approximation",
+            (pThetaAfter - firstOrderApproxP).frobeniusNormSq() > 1e-5
+        )
+    }
+
+    @Test
+    fun yawOnlyMagDecouplesTiltFromMagneticDipAnomaliesWhileConvergingYaw() {
+        val trueR = SO3.fromEulerZYX(roll = 0.25, pitch = -0.18, yaw = 0.85)
+        val trueDip = 35.0 * PI / 180.0
+        val disturbedDip = 78.0 * PI / 180.0 // extreme ferromagnetic desk vertical dip distortion!
+
+        val accelBody = (trueR.inverse() * StaticAttitudeSolver.GRAVITY_REF_ENU) * 9.81
+        val disturbedMagBody = (trueR.inverse() * StaticAttitudeSolver.magRefEnu(disturbedDip)) * 55.0
+
+        // Start with exact roll/pitch but 35 deg yaw error
+        val initR = SO3.fromEulerZYX(roll = 0.25, pitch = -0.18, yaw = 0.85 - 0.6)
+        val ekfYawOnly = ErrorStateEkf(
+            gyroNoiseSigma = 0.005,
+            biasWalkSigma = 0.0,
+            accelMeasSigma = 0.08,
+            magMeasSigma = 0.12,
+            magYawOnly = true
+        )
+        val ekfFull3d = ErrorStateEkf(
+            gyroNoiseSigma = 0.005,
+            biasWalkSigma = 0.0,
+            accelMeasSigma = 0.08,
+            magMeasSigma = 0.12,
+            magYawOnly = false
+        )
+        val mahonyYawOnly = MahonyComplementaryFilter(kp = 2.0, ki = 0.0, magYawOnly = true)
+
+        ekfYawOnly.reset(initialRotation = initR, initAttitudeSigmaRad = 0.3, initBiasSigmaRadPerSec = 0.0)
+        ekfFull3d.reset(initialRotation = initR, initAttitudeSigmaRad = 0.3, initBiasSigmaRadPerSec = 0.0)
+        mahonyYawOnly.reset(initialRotation = initR)
+
+        val dt = 0.02
+        for (i in 0 until 400) {
+            ekfYawOnly.predict(Vec3.ZERO, dt)
+            ekfYawOnly.updateAccelerometer(accelBody, dtSec = dt)
+            ekfYawOnly.updateMagnetometer(disturbedMagBody, trueDip)
+
+            ekfFull3d.predict(Vec3.ZERO, dt)
+            ekfFull3d.updateAccelerometer(accelBody, dtSec = dt)
+            ekfFull3d.updateMagnetometer(disturbedMagBody, trueDip)
+
+            mahonyYawOnly.step(Vec3.ZERO, accelBody, disturbedMagBody, trueDip, dt)
+        }
+
+        val yawOnlyEuler = ekfYawOnly.rotation.toEulerZYX()
+        val full3dEuler = ekfFull3d.rotation.toEulerZYX()
+        val mahonyEuler = mahonyYawOnly.rotation.toEulerZYX()
+
+        // Yaw-only EKF & Mahony converge yaw cleanly with virtually zero roll/pitch leakage
+        val yawOnlyTiltErr = kotlin.math.hypot(yawOnlyEuler.roll - 0.25, yawOnlyEuler.pitch + 0.18)
+        val full3dTiltErr = kotlin.math.hypot(full3dEuler.roll - 0.25, full3dEuler.pitch + 0.18)
+        val mahonyTiltErr = kotlin.math.hypot(mahonyEuler.roll - 0.25, mahonyEuler.pitch + 0.18)
+
+        assertTrue("Yaw-only ES-EKF leaked mag dip into tilt: $yawOnlyTiltErr rad", yawOnlyTiltErr < 1e-4)
+        assertTrue("Yaw-only ES-EKF failed to converge yaw: ${yawOnlyEuler.yaw}", kotlin.math.abs(yawOnlyEuler.yaw - 0.85) < 0.02)
+        assertTrue("Full-3D ES-EKF should exhibit significant tilt corruption under dip anomaly: $full3dTiltErr rad", full3dTiltErr > 0.05)
+        assertTrue("Yaw-only Mahony leaked mag dip into tilt: $mahonyTiltErr rad", mahonyTiltErr < 1e-3)
+        assertTrue("Yaw-only Mahony failed to converge yaw: ${mahonyEuler.yaw}", kotlin.math.abs(mahonyEuler.yaw - 0.85) < 0.05)
+    }
+
+    @Test
+    fun dtNormalizedAccelUpdateKeepsSteadyStateCovarianceConsistentAcrossRates() {
+        val accelBody = StaticAttitudeSolver.GRAVITY_REF_ENU * 9.81
+
+        val ekf50 = ErrorStateEkf(gyroNoiseSigma = 0.02, biasWalkSigma = 0.0, accelMeasSigma = 0.12, useMagnetometer = false)
+        val ekf400 = ErrorStateEkf(gyroNoiseSigma = 0.02, biasWalkSigma = 0.0, accelMeasSigma = 0.12, useMagnetometer = false)
+        ekf50.reset(initAttitudeSigmaRad = 0.2, initBiasSigmaRadPerSec = 0.0)
+        ekf400.reset(initAttitudeSigmaRad = 0.2, initBiasSigmaRadPerSec = 0.0)
+
+        // Run both for 5 seconds of simulated time: 50 Hz (250 steps) vs 400 Hz (2000 steps)
+        for (i in 0 until 250) {
+            ekf50.predict(Vec3.ZERO, 0.02)
+            ekf50.updateAccelerometer(accelBody, dtSec = 0.02)
+        }
+        for (i in 0 until 2000) {
+            ekf400.predict(Vec3.ZERO, 0.0025)
+            ekf400.updateAccelerometer(accelBody, dtSec = 0.0025)
+        }
+
+        val s50 = ekf50.worldAttitudeSigmasDeg().x
+        val s400 = ekf400.worldAttitudeSigmasDeg().x
+        val relDiff = kotlin.math.abs(s50 - s400) / s50
+        assertTrue("Expected rate-invariant tilt sigma across 50 Hz ($s50°) and 400 Hz ($s400°), relDiff=$relDiff", relDiff < 0.08)
+    }
 }
