@@ -17,21 +17,16 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -62,9 +57,14 @@ import com.robotics.textbook.math.Vec3
 import com.robotics.textbook.sensors.BindSensorHubToLifecycle
 import com.robotics.textbook.sensors.ImuSensorChannel
 import com.robotics.textbook.sensors.ImuSensorHub
+import com.robotics.textbook.ui.components.ChapterLabShell
 import com.robotics.textbook.ui.components.LatexFormulaCard
+import com.robotics.textbook.ui.components.MetricReadoutItem
+import com.robotics.textbook.ui.components.MetricReadoutRow
+import com.robotics.textbook.ui.components.PillToggle
+import com.robotics.textbook.ui.components.PillToggleBar
 import com.robotics.textbook.ui.components.SensorAvailabilityBanner
-import com.robotics.textbook.ui.components.TextbookReaderView
+import com.robotics.textbook.ui.components.ViewportOverlayContainer
 import com.robotics.textbook.ui.theme.LabColors
 import com.robotics.textbook.ui.theme.LabIcons
 import kotlin.math.PI
@@ -76,7 +76,6 @@ private enum class Chapter4Tab(val label: String) {
     STATIC_VS_GYRO("Static vs Gyro")
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Chapter4Screen(
     onBack: () -> Unit,
@@ -243,386 +242,281 @@ fun Chapter4Screen(
     val refDipDeg = StaticAttitudeSolver.radToDeg(refDipRad)
     val accelShock = wahbaEst.accelDisturbanceMs2
 
-    Scaffold(
-        containerColor = LabColors.Background,
-        topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text("Ch 4: Static Attitude (Wahba)", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            text = when {
-                                !isLabTab -> "Standalone Textbook • Tap derivations to expand"
-                                paused -> "PAUSED — Drag to inspect 3D"
-                                else -> "LIVE • Accel ${"%.0f".format(Locale.US, snapshot.accelHz)} Hz • Mag ${"%.0f".format(Locale.US, snapshot.magHz)} Hz"
-                            },
-                            color = if (isLabTab && paused) LabColors.Accel else LabColors.TextSecondary,
-                            fontSize = 11.sp,
-                            fontFamily = FontFamily.Monospace
-                        )
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                },
-                actions = {
-                    if (isLabTab) {
-                        IconButton(onClick = {
-                            paused = !paused
-                            sensorHub.paused = paused
-                            if (!paused) synchronized(vm.gyroLock) { vm.lastTsNs = 0L }
-                        }) {
-                            Icon(
-                                if (paused) Icons.Default.PlayArrow else LabIcons.Pause,
-                                contentDescription = if (paused) "Resume" else "Pause",
-                                tint = if (paused) LabColors.Accel else LabColors.TextPrimary
-                            )
-                        }
-                        IconButton(onClick = { renderer.camera.reset() }) {
-                            Icon(Icons.Default.Refresh, contentDescription = "Reset Camera")
-                        }
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = LabColors.Surface,
-                    titleContentColor = LabColors.TextPrimary,
-                    navigationIconContentColor = LabColors.TextPrimary,
-                    actionIconContentColor = LabColors.TextPrimary
-                )
-            )
+    ChapterLabShell(
+        title = "Ch 4: Static Attitude (Wahba)",
+        subtitle = when {
+            !isLabTab -> "Standalone Textbook • Tap derivations to expand"
+            paused -> "PAUSED — Drag to inspect 3D"
+            else -> "LIVE • Accel ${"%.0f".format(Locale.US, snapshot.accelHz)} Hz • Mag ${"%.0f".format(Locale.US, snapshot.magHz)} Hz"
+        },
+        subtitleColor = if (isLabTab && paused) LabColors.Accel else LabColors.TextSecondary,
+        onBack = onBack,
+        tabLabels = Chapter4Tab.entries.map { it.label },
+        selectedTabIndex = activeTab.ordinal,
+        onSelectTab = { activeTab = Chapter4Tab.entries[it] },
+        chapter = CHAPTER_4_TEXTBOOK,
+        onOpenLab = { key ->
+            when (key) {
+                "triad_svd" -> activeTab = Chapter4Tab.TRIAD_VS_SVD
+                "static_vs_gyro" -> {
+                    vm.syncedToStatic = false
+                    activeTab = Chapter4Tab.STATIC_VS_GYRO
+                }
+            }
+        },
+        isReadTab = !isLabTab,
+        topBarActions = {
+            if (isLabTab) {
+                IconButton(onClick = {
+                    paused = !paused
+                    sensorHub.paused = paused
+                    if (!paused) synchronized(vm.gyroLock) { vm.lastTsNs = 0L }
+                }) {
+                    Icon(
+                        if (paused) Icons.Default.PlayArrow else LabIcons.Pause,
+                        contentDescription = if (paused) "Resume" else "Pause",
+                        tint = if (paused) LabColors.Accel else LabColors.TextPrimary
+                    )
+                }
+                IconButton(onClick = { renderer.camera.reset() }) {
+                    Icon(Icons.Default.Refresh, contentDescription = "Reset Camera")
+                }
+            }
         }
-    ) { padding ->
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Chapter 4 Tab Bar: Read | TRIAD vs SVD | Static vs Gyro
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(LabColors.Surface)
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(LabColors.Background)
-                    .border(1.dp, LabColors.Border, RoundedCornerShape(10.dp))
-                    .padding(3.dp),
-                horizontalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
-                Chapter4Tab.entries.forEach { tab ->
-                    val selected = activeTab == tab
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(if (selected) LabColors.Accent else Color.Transparent)
-                            .clickable { activeTab = tab }
-                            .padding(horizontal = 4.dp, vertical = 10.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = tab.label,
-                            color = if (selected) LabColors.Background else LabColors.TextSecondary,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                        )
-                    }
-                }
+            if (!sensorHub.hasMag) {
+                SensorAvailabilityBanner(
+                    message = "No magnetometer detected on this device — TRIAD/Wahba require two non-collinear vector sensors."
+                )
             }
 
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-            ) {
-                TextbookReaderView(
-                    chapter = CHAPTER_4_TEXTBOOK,
-                    onOpenLab = { key ->
-                        when (key) {
-                            "triad_svd" -> activeTab = Chapter4Tab.TRIAD_VS_SVD
-                            "static_vs_gyro" -> {
-                                vm.syncedToStatic = false
-                                activeTab = Chapter4Tab.STATIC_VS_GYRO
-                            }
-                        }
-                    },
-                    visible = activeTab == Chapter4Tab.READ,
+            // Pinned 3D OpenGL ES 3.0 Viewport (outside scroll to prevent SurfaceView clip bleed)
+            ViewportOverlayContainer {
+                Viewport3D(
+                    sceneState = sceneState,
+                    renderer = renderer,
                     modifier = Modifier.fillMaxSize()
                 )
 
-                if (activeTab != Chapter4Tab.READ) {
-                    Column(
+                PillToggleBar(modifier = Modifier.align(Alignment.TopStart)) {
+                    PillToggle("Side-by-Side", !overlay) { overlay = false }
+                    PillToggle("Overlay", overlay) { overlay = true }
+                }
+
+                // Top-right Disturbance Alert Pill
+                val disturbanceAlert = when {
+                    wahbaEst.collinearWarning -> "COLLINEAR VECTORS"
+                    accelShock > 1.8 -> "ACCEL SHOCK ${"%.1f".format(Locale.US, accelShock)} m/s²"
+                    dipResDeg > 8.0 -> "MAG DISTURB ΔI = ${"%.1f".format(Locale.US, dipResDeg)}°"
+                    else -> null
+                }
+                if (disturbanceAlert != null) {
+                    Text(
+                        text = disturbanceAlert,
+                        color = LabColors.TextPrimary,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace,
                         modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        if (!sensorHub.hasMag) {
-                            SensorAvailabilityBanner(
-                                message = "No magnetometer detected on this device — TRIAD/Wahba require two non-collinear vector sensors."
-                            )
-                        }
+                            .align(Alignment.TopEnd)
+                            .padding(10.dp)
+                            .background(LabColors.Danger.copy(alpha = 0.9f), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
 
-                        // Pinned 3D OpenGL ES 3.0 Viewport (outside scroll to prevent SurfaceView clip bleed)
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(255.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .border(1.dp, LabColors.Border, RoundedCornerShape(16.dp))
-                        ) {
-                            Viewport3D(
-                                sceneState = sceneState,
-                                renderer = renderer,
-                                modifier = Modifier.fillMaxSize()
-                            )
-
-                            // Top-left Side-by-Side / Overlay toggle
-                            Row(
-                                modifier = Modifier
-                                    .align(Alignment.TopStart)
-                                    .padding(10.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(LabColors.Surface.copy(alpha = 0.85f))
-                                    .border(1.dp, LabColors.Border, RoundedCornerShape(10.dp))
-                                    .padding(3.dp),
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                ToggleChip("Side-by-Side", !overlay) { overlay = false }
-                                ToggleChip("Overlay", overlay) { overlay = true }
-                            }
-
-                            // Top-right Disturbance Alert Pill
-                            val disturbanceAlert = when {
-                                wahbaEst.collinearWarning -> "COLLINEAR VECTORS"
-                                accelShock > 1.8 -> "ACCEL SHOCK ${"%.1f".format(Locale.US, accelShock)} m/s²"
-                                dipResDeg > 8.0 -> "MAG DISTURB ΔI = ${"%.1f".format(Locale.US, dipResDeg)}°"
-                                else -> null
-                            }
-                            if (disturbanceAlert != null) {
-                                Text(
-                                    text = disturbanceAlert,
-                                    color = LabColors.TextPrimary,
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    fontFamily = FontFamily.Monospace,
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .padding(10.dp)
-                                        .background(LabColors.Danger.copy(alpha = 0.9f), RoundedCornerShape(8.dp))
-                                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                                )
-                            }
-
-                            // Bottom-left Legend
-                            Row(
-                                modifier = Modifier
-                                    .align(Alignment.BottomStart)
-                                    .padding(10.dp)
-                                    .background(LabColors.Background.copy(alpha = 0.78f), RoundedCornerShape(8.dp))
-                                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                if (activeTab == Chapter4Tab.TRIAD_VS_SVD) {
-                                    Text("■ Wahba SVD", color = LabColors.Accent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
-                                    Text(
-                                        text = if (triadPriority == TriadPriority.GRAVITY_PRIMARY) "■ TRIAD (Grav-1st)" else "■ TRIAD (Mag-1st)",
-                                        color = LabColors.Accel,
-                                        fontSize = 10.5.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                } else {
-                                    Text("■ Pure SO(3) Gyro", color = LabColors.Accent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
-                                    Text("■ Static Wahba", color = LabColors.Success, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
-
-                        // Scrollable Formula Strip + Telemetry & Interactive Controls below pinned 3D viewport
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            // Single reused LatexFormulaCard across Lab tabs (avoids WebView teardown/recreation)
-                            val (activeFormula, activeAccent) = if (activeTab == Chapter4Tab.TRIAD_VS_SVD) {
-                                """B = w_a \hat{\mathbf{r}}_a \hat{\mathbf{b}}_a^\top + w_m \hat{\mathbf{r}}_m \hat{\mathbf{b}}_m^\top = U\Sigma V^\top, \quad R^* = U\,\mathrm{diag}(1,1,\det U\det V)\,V^\top""" to "#38BDF8"
-                            } else {
-                                """R_{\text{static}} = \arg\min_{R\in SO(3)} L(R) \quad\text{vs.}\quad R_{\text{gyro},k+1} = R_{\text{gyro},k}\,\mathrm{Exp}(\boldsymbol{\omega}_k \Delta t)""" to "#10B981"
-                            }
-                            LatexFormulaCard(latex = activeFormula, accentHex = activeAccent)
-
-                            // Telemetry & Interactive Controls Card
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .background(LabColors.Surface, RoundedCornerShape(14.dp))
-                                    .border(1.dp, LabColors.Border, RoundedCornerShape(14.dp))
-                                    .padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                if (activeTab == Chapter4Tab.TRIAD_VS_SVD) {
-                                    val activeTriad = triadEst ?: wahbaEst
-                                    val splitDeg = StaticAttitudeSolver.radToDeg((activeTriad.rotation boxminus wahbaEst.rotation).norm())
-
-                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        MetricCell("Split Angle", "${"%.2f".format(Locale.US, splitDeg)}°", if (splitDeg > 5.0) LabColors.Accel else LabColors.Success)
-                                        MetricCell("Dip I (meas)", "${"%+.1f".format(Locale.US, measDipDeg)}°", LabColors.Gyro)
-                                        MetricCell("Dip ΔI", "${"%.1f".format(Locale.US, dipResDeg)}°", if (dipResDeg > 8.0) LabColors.Danger else LabColors.TextPrimary)
-                                    }
-
-                                    // TRIAD Priority Selector
-                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Text("TRIAD Primary Anchor Vector", color = LabColors.TextSecondary, fontSize = 11.5.sp)
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            PriorityPill(
-                                                label = "Gravity Primary",
-                                                selected = triadPriority == TriadPriority.GRAVITY_PRIMARY,
-                                                color = LabColors.Accel,
-                                                modifier = Modifier.weight(1f)
-                                            ) { triadPriority = TriadPriority.GRAVITY_PRIMARY }
-                                            PriorityPill(
-                                                label = "Mag Primary",
-                                                selected = triadPriority == TriadPriority.MAG_PRIMARY,
-                                                color = LabColors.Mag,
-                                                modifier = Modifier.weight(1f)
-                                            ) { triadPriority = TriadPriority.MAG_PRIMARY }
-                                        }
-                                    }
-
-                                    // Wahba SVD Weight Slider
-                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                            Text("Wahba Weights", color = LabColors.TextSecondary, fontSize = 11.5.sp)
-                                            Text(
-                                                text = "w_a = ${(accelWeightFrac * 100).toInt()}%  •  w_m = ${100 - (accelWeightFrac * 100).toInt()}%",
-                                                color = LabColors.Accent,
-                                                fontSize = 11.5.sp,
-                                                fontFamily = FontFamily.Monospace,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        }
-                                        Slider(
-                                            value = accelWeightFrac,
-                                            onValueChange = { accelWeightFrac = it },
-                                            valueRange = 0.01f..0.99f,
-                                            colors = SliderDefaults.colors(
-                                                thumbColor = LabColors.Accent,
-                                                activeTrackColor = LabColors.Accent,
-                                                inactiveTrackColor = LabColors.Border
-                                            )
-                                        )
-                                    }
-
-                                    // Wahba Loss & Reference Dip Box
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .background(LabColors.Background, RoundedCornerShape(10.dp))
-                                            .border(1.dp, LabColors.Border, RoundedCornerShape(10.dp))
-                                            .padding(10.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Text(
-                                            text = "L(R_SVD)   = ${"%.5f".format(Locale.US, wahbaEst.wahbaLoss)}  (global min on SO(3))",
-                                            color = LabColors.Accent,
-                                            fontSize = 11.sp,
-                                            fontFamily = FontFamily.Monospace
-                                        )
-                                        Text(
-                                            text = "L(R_TRIAD) = ${"%.5f".format(Locale.US, activeTriad.wahbaLoss)}",
-                                            color = LabColors.Accel,
-                                            fontSize = 11.sp,
-                                            fontFamily = FontFamily.Monospace
-                                        )
-                                        Text(
-                                            text = "Reference Dip I_ref = ${"%+.1f".format(Locale.US, refDipDeg)}° • |‖f‖ − g| = ${"%.2f".format(Locale.US, accelShock)} m/s²",
-                                            color = LabColors.TextSecondary,
-                                            fontSize = 11.sp,
-                                            fontFamily = FontFamily.Monospace
-                                        )
-                                    }
-
-                                    Button(
-                                        onClick = {
-                                            refDipRad = StaticAttitudeSolver.estimateDipAngleRad(snapshot.accel, snapshot.mag)
-                                            dipAutoInitialized = true
-                                        },
-                                        modifier = Modifier.fillMaxWidth(),
-                                        shape = RoundedCornerShape(10.dp),
-                                        colors = ButtonDefaults.buttonColors(containerColor = LabColors.Accent, contentColor = LabColors.Background)
-                                    ) {
-                                        Text("Capture Local Dip Angle I_ref (Hold Still Away From Metal)", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                    }
-                                } else {
-                                    // Tab 3: Static vs Gyro
-                                    val splitDeg = StaticAttitudeSolver.radToDeg((wahbaEst.rotation boxminus gyroRot).norm())
-
-                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        MetricCell("Split Angle", "${"%.1f".format(Locale.US, splitDeg)}°", if (splitDeg > 8.0) LabColors.Accel else LabColors.Success)
-                                        MetricCell("|‖f‖ − g|", "${"%.2f".format(Locale.US, accelShock)} m/s²", if (accelShock > 1.8) LabColors.Danger else LabColors.TextPrimary)
-                                        MetricCell("Dip ΔI", "${"%.1f".format(Locale.US, dipResDeg)}°", if (dipResDeg > 8.0) LabColors.Danger else LabColors.TextPrimary)
-                                    }
-
-                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Button(
-                                            onClick = { syncGyroToStatic() },
-                                            modifier = Modifier.weight(1f),
-                                            shape = RoundedCornerShape(10.dp),
-                                            colors = ButtonDefaults.buttonColors(containerColor = LabColors.Accent, contentColor = LabColors.Background)
-                                        ) {
-                                            Text("Sync Gyro to Static", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                        }
-                                        OutlinedButton(
-                                            onClick = {
-                                                refDipRad = StaticAttitudeSolver.estimateDipAngleRad(snapshot.accel, snapshot.mag)
-                                                dipAutoInitialized = true
-                                            },
-                                            shape = RoundedCornerShape(10.dp)
-                                        ) {
-                                            Text("Capture I_ref", fontSize = 12.sp, color = LabColors.TextSecondary)
-                                        }
-                                    }
-
-                                    Text(
-                                        text = "Tap Sync Gyro to Static, then shake the phone briskly or bring it near a laptop: Static Wahba jumps immediately with linear acceleration or magnetic distortion, while Pure Gyro stays smooth—motivating Chapter 5's sensor fusion!",
-                                        color = LabColors.TextSecondary,
-                                        fontSize = 11.5.sp,
-                                        lineHeight = 16.sp
-                                    )
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(14.dp))
-                        }
+                // Bottom-left Legend
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(10.dp)
+                        .background(LabColors.Background.copy(alpha = 0.78f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (activeTab == Chapter4Tab.TRIAD_VS_SVD) {
+                        Text("■ Wahba SVD", color = LabColors.Accent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = if (triadPriority == TriadPriority.GRAVITY_PRIMARY) "■ TRIAD (Grav-1st)" else "■ TRIAD (Mag-1st)",
+                            color = LabColors.Accel,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    } else {
+                        Text("■ Pure SO(3) Gyro", color = LabColors.Accent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                        Text("■ Static Wahba", color = LabColors.Success, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
+
+            // Scrollable Formula Strip + Telemetry & Interactive Controls below pinned 3D viewport
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                val (activeFormula, activeAccent) = if (activeTab == Chapter4Tab.TRIAD_VS_SVD) {
+                    """B = w_a \hat{\mathbf{r}}_a \hat{\mathbf{b}}_a^\top + w_m \hat{\mathbf{r}}_m \hat{\mathbf{b}}_m^\top = U\Sigma V^\top, \quad R^* = U\,\mathrm{diag}(1,1,\det U\det V)\,V^\top""" to "#38BDF8"
+                } else {
+                    """R_{\text{static}} = \arg\min_{R\in SO(3)} L(R) \quad\text{vs.}\quad R_{\text{gyro},k+1} = R_{\text{gyro},k}\,\mathrm{Exp}(\boldsymbol{\omega}_k \Delta t)""" to "#10B981"
+                }
+                LatexFormulaCard(latex = activeFormula, accentHex = activeAccent)
+
+                // Telemetry & Interactive Controls Card
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(LabColors.Surface, RoundedCornerShape(14.dp))
+                        .border(1.dp, LabColors.Border, RoundedCornerShape(14.dp))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    if (activeTab == Chapter4Tab.TRIAD_VS_SVD) {
+                        val activeTriad = triadEst ?: wahbaEst
+                        val splitDeg = StaticAttitudeSolver.radToDeg((activeTriad.rotation boxminus wahbaEst.rotation).norm())
+
+                        MetricReadoutRow {
+                            MetricReadoutItem("Split Angle", "${"%.2f".format(Locale.US, splitDeg)}°", if (splitDeg > 5.0) LabColors.Accel else LabColors.Success)
+                            MetricReadoutItem("Dip I (meas)", "${"%+.1f".format(Locale.US, measDipDeg)}°", LabColors.Gyro)
+                            MetricReadoutItem("Dip ΔI", "${"%.1f".format(Locale.US, dipResDeg)}°", if (dipResDeg > 8.0) LabColors.Danger else LabColors.TextPrimary)
+                        }
+
+                        // TRIAD Priority Selector
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("TRIAD Primary Anchor Vector", color = LabColors.TextSecondary, fontSize = 11.5.sp)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                PriorityPill(
+                                    label = "Gravity Primary",
+                                    selected = triadPriority == TriadPriority.GRAVITY_PRIMARY,
+                                    color = LabColors.Accel,
+                                    modifier = Modifier.weight(1f)
+                                ) { triadPriority = TriadPriority.GRAVITY_PRIMARY }
+                                PriorityPill(
+                                    label = "Mag Primary",
+                                    selected = triadPriority == TriadPriority.MAG_PRIMARY,
+                                    color = LabColors.Mag,
+                                    modifier = Modifier.weight(1f)
+                                ) { triadPriority = TriadPriority.MAG_PRIMARY }
+                            }
+                        }
+
+                        // Wahba SVD Weight Slider
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Wahba Weights", color = LabColors.TextSecondary, fontSize = 11.5.sp)
+                                Text(
+                                    text = "w_a = ${(accelWeightFrac * 100).toInt()}%  •  w_m = ${100 - (accelWeightFrac * 100).toInt()}%",
+                                    color = LabColors.Accent,
+                                    fontSize = 11.5.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Slider(
+                                value = accelWeightFrac,
+                                onValueChange = { accelWeightFrac = it },
+                                valueRange = 0.01f..0.99f,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = LabColors.Accent,
+                                    activeTrackColor = LabColors.Accent,
+                                    inactiveTrackColor = LabColors.Border
+                                )
+                            )
+                        }
+
+                        // Wahba Loss & Reference Dip Box
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(LabColors.Background, RoundedCornerShape(10.dp))
+                                .border(1.dp, LabColors.Border, RoundedCornerShape(10.dp))
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "L(R_SVD)   = ${"%.5f".format(Locale.US, wahbaEst.wahbaLoss)}  (global min on SO(3))",
+                                color = LabColors.Accent,
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace
+                            )
+                            Text(
+                                text = "L(R_TRIAD) = ${"%.5f".format(Locale.US, activeTriad.wahbaLoss)}",
+                                color = LabColors.Accel,
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace
+                            )
+                            Text(
+                                text = "Reference Dip I_ref = ${"%+.1f".format(Locale.US, refDipDeg)}° • |‖f‖ − g| = ${"%.2f".format(Locale.US, accelShock)} m/s²",
+                                color = LabColors.TextSecondary,
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+
+                        Button(
+                            onClick = {
+                                refDipRad = StaticAttitudeSolver.estimateDipAngleRad(snapshot.accel, snapshot.mag)
+                                dipAutoInitialized = true
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = LabColors.Accent, contentColor = LabColors.Background)
+                        ) {
+                            Text("Capture Local Dip Angle I_ref (Hold Still Away From Metal)", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    } else {
+                        // Tab 3: Static vs Gyro
+                        val splitDeg = StaticAttitudeSolver.radToDeg((wahbaEst.rotation boxminus gyroRot).norm())
+
+                        MetricReadoutRow {
+                            MetricReadoutItem("Split Angle", "${"%.1f".format(Locale.US, splitDeg)}°", if (splitDeg > 8.0) LabColors.Accel else LabColors.Success)
+                            MetricReadoutItem("|‖f‖ − g|", "${"%.2f".format(Locale.US, accelShock)} m/s²", if (accelShock > 1.8) LabColors.Danger else LabColors.TextPrimary)
+                            MetricReadoutItem("Dip ΔI", "${"%.1f".format(Locale.US, dipResDeg)}°", if (dipResDeg > 8.0) LabColors.Danger else LabColors.TextPrimary)
+                        }
+
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = { syncGyroToStatic() },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = LabColors.Accent, contentColor = LabColors.Background)
+                            ) {
+                                Text("Sync Gyro to Static", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    refDipRad = StaticAttitudeSolver.estimateDipAngleRad(snapshot.accel, snapshot.mag)
+                                    dipAutoInitialized = true
+                                },
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text("Capture I_ref", fontSize = 12.sp, color = LabColors.TextSecondary)
+                            }
+                        }
+
+                        Text(
+                            text = "Tap Sync Gyro to Static, then shake the phone briskly or bring it near a laptop: Static Wahba jumps immediately with linear acceleration or magnetic distortion, while Pure Gyro stays smooth—motivating Chapter 5's sensor fusion!",
+                            color = LabColors.TextSecondary,
+                            fontSize = 11.5.sp,
+                            lineHeight = 16.sp
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+            }
         }
     }
-}
-
-@Composable
-private fun ToggleChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    Text(
-        text = label,
-        color = if (selected) LabColors.Background else LabColors.TextSecondary,
-        fontSize = 11.sp,
-        fontWeight = FontWeight.SemiBold,
-        modifier = Modifier
-            .clip(RoundedCornerShape(7.dp))
-            .background(if (selected) LabColors.Accent else Color.Transparent)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 9.dp, vertical = 4.dp)
-    )
 }
 
 @Composable
@@ -647,20 +541,6 @@ private fun PriorityPill(
             color = if (selected) color else LabColors.TextSecondary,
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold
-        )
-    }
-}
-
-@Composable
-private fun MetricCell(label: String, value: String, color: Color) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(label, color = LabColors.TextSecondary, fontSize = 10.sp)
-        Text(
-            text = value,
-            color = color,
-            fontSize = 13.5.sp,
-            fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.Bold
         )
     }
 }

@@ -216,6 +216,7 @@ class Chapter5LabViewModel : ViewModel() {
     val stateFlow = MutableStateFlow(FusionLabState())
 
     var lastGyroNs = 0L
+    var lastAccelUpdateNs = 0L
     var lastEmitNs = 0L
     var firstAccelNs = 0L
     var latestAccel = Vec3(0.0, 0.0, 9.81)

@@ -95,7 +95,9 @@ fun HomeScreen(
     onOpenDiagnostics: () -> Unit
 ) {
     val lastCrash by CrashStore.lastCrash.collectAsState()
-    val imuReadyCount = capabilities.sensors.take(6).count { it.present }
+    val imuStreams = capabilities.sensors.filter { it.isImuStream }
+    val imuReadyCount = imuStreams.count { it.present }
+    val imuTotalCount = imuStreams.size
 
     Scaffold(
         containerColor = LabColors.Background,
@@ -186,7 +188,7 @@ fun HomeScreen(
                             fontSize = 14.sp
                         )
                         Text(
-                            text = "Android ${capabilities.androidVersion} • OpenGL ES ${capabilities.glesVersion} • $imuReadyCount/6 IMU streams • ${capabilities.cameras.size} cameras",
+                            text = "Android ${capabilities.androidVersion} • OpenGL ES ${capabilities.glesVersion} • $imuReadyCount/$imuTotalCount IMU streams • ${capabilities.cameras.size} cameras",
                             color = LabColors.TextSecondary,
                             fontSize = 11.5.sp
                         )
