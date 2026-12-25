@@ -33,11 +33,11 @@ In flat 1D signals, you fuse a high-pass and low-pass sensor with a linear compl
             caption = "Body-frame vector alignment error: zero when predicted vectors R̂ᵀ r̂ match measured vectors b̂."
         ),
         TextbookBlock.Equation(
-            latex = """\hat{\mathbf{b}}_{g,k+1} = \hat{\mathbf{b}}_{g,k} - k_I\,\mathbf{e}\,\Delta t, \qquad \hat{R}_{k+1} = \hat{R}_k \exp\!\left([\tilde{\boldsymbol{\omega}}_k - \hat{\mathbf{b}}_{g,k} + k_P\,\mathbf{e}]_\times \Delta t\right)""",
-            caption = "Mahony PI update on SO(3): k_P gently pulls attitude back toward gravity & north; k_I estimates and cancels persistent gyro bias online."
+            latex = """\hat{\mathbf{b}}_{g,k+1} = \hat{\mathbf{b}}_{g,k} - k_I\,\mathbf{e}\,\Delta t, \qquad \hat{R}_{k+1} = \hat{R}_k\,\mathrm{Exp}\!\left((\tilde{\boldsymbol{\omega}}_k - \hat{\mathbf{b}}_{g,k} + k_P\,\mathbf{e})\,\Delta t\right)""",
+            caption = """Mahony PI update on \(SO(3)\): \(k_P\) gently pulls attitude back toward gravity & north; \(k_I\) estimates and cancels persistent gyro bias online."""
         ),
         TextbookBlock.Derivation(
-            title = "Why the Cross Product b̂ × (R̂ᵀ r̂) Drives Error to Zero on SO(3)",
+            title = """Why the Cross Product \(\hat{\mathbf{b}} \times (\hat{R}^\top \hat{\mathbf{r}})\) Drives Error to Zero on \(SO(3)\)""",
             steps = listOf(
                 DerivationStep(
                     prose = """Let the true orientation differ from our estimate by a small right-perturbation \(R_{\text{true}} = \hat{R}\exp([\delta\boldsymbol{\theta}]_\times)\). Then the ideal body measurement \(\hat{\mathbf{b}} = R_{\text{true}}^\top \hat{\mathbf{r}}\) relates to our prediction \(\hat{\mathbf{v}} = \hat{R}^\top \hat{\mathbf{r}}\) by:""",
@@ -70,14 +70,14 @@ Trying to run a standard EKF directly on a \(3\times 3\) rotation matrix (9 redu
         // 5.3
         TextbookBlock.Heading("5.3", "Prediction, Vector Update & Manifold Reset"),
         TextbookBlock.Prose(
-            """Every gyroscope sample triggers a **Prediction** step propagating the nominal state on \(SO(3)\) and growing the \(6\times 6\) error covariance \(P\) according to your IMU's Allan white noise \(\sigma_g\) and bias random walk \(\sigma_{bg}\):"""
+            """Every gyroscope sample triggers a **Prediction** step propagating the nominal state on \(SO(3)\) and growing the \(6\times 6\) error covariance \(P\) according to your IMU's Chapter 3 Allan white-noise density (\(\sigma_g \equiv N\), ARW) and bias rate-random-walk density (\(\sigma_{bg} \equiv K\), RRW):"""
         ),
         TextbookBlock.Equation(
             latex = """F_x = \begin{bmatrix} \exp(-[\boldsymbol{\omega}]_\times \Delta t) & -I_3\,\Delta t \\ \mathbf{0} & I_3 \end{bmatrix}, \qquad P \leftarrow F_x P F_x^\top + \begin{bmatrix} \sigma_g^2 \Delta t\,I_3 & \mathbf{0} \\ \mathbf{0} & \sigma_{bg}^2 \Delta t\,I_3 \end{bmatrix}""",
-            caption = "ES-EKF prediction step: attitude errors rotate with the body frame and accumulate gyro bias errors −δb_g Δt."
+            caption = """ES-EKF prediction step: attitude errors rotate with the body frame and accumulate gyro bias errors \(-\delta\mathbf{b}_g\,\Delta t\)."""
         ),
         TextbookBlock.Derivation(
-            title = "Deriving the Error-State Dynamics δθ̇ = −[ω]_× δθ − δb_g − η_g",
+            title = """Deriving the Error-State Dynamics \(\delta\dot{\boldsymbol{\theta}} = -[\boldsymbol{\omega}]_\times \delta\boldsymbol{\theta} - \delta\mathbf{b}_g - \boldsymbol{\eta}_g\)""",
             steps = listOf(
                 DerivationStep(
                     prose = """Differentiate \(R_{\text{true}} = \hat{R}\exp([\delta\boldsymbol{\theta}]_\times) \approx \hat{R}(I + [\delta\boldsymbol{\theta}]_\times)\) with respect to time:""",
@@ -92,7 +92,7 @@ Trying to run a standard EKF directly on a \(3\times 3\) rotation matrix (9 redu
                     equationLatex = """\delta\dot{\boldsymbol{\theta}} = -[\hat{\boldsymbol{\omega}}]_\times \delta\boldsymbol{\theta} - \delta\mathbf{b}_g - \boldsymbol{\eta}_g, \qquad \delta\dot{\mathbf{b}}_g = \boldsymbol{\eta}_{bg}"""
                 ),
                 DerivationStep(
-                    prose = """Integrating over \(\Delta t\) produces the exact discrete transition matrix \(F_x\) above (where \(\exp(-[\hat{\boldsymbol{\omega}}]_\times \Delta t) = \Delta R^\top\) rotates the error vector back into the new body frame)."""
+                    prose = """Integrating over \(\Delta t\) for constant \(\hat{\boldsymbol{\omega}}\) gives the discrete transition matrix \(F_x\) above: the rotation block \(\exp(-[\hat{\boldsymbol{\omega}}]_\times \Delta t) = \Delta R^\top\) is exact (rotating the error vector into the new body frame), while \(-I_3\Delta t\) is the standard first-order truncation (Solà 2017 Eq. 269) of the exact integral \(-\Delta t\,J_r(\hat{\boldsymbol{\omega}}\Delta t)\)."""
                 )
             )
         ),
@@ -104,7 +104,7 @@ Trying to run a standard EKF directly on a \(3\times 3\) rotation matrix (9 redu
             caption = """ES-EKF vector measurement update and manifold injection. Notice how off-diagonal cross-covariance \(P_{\theta b}\) updates gyro bias even though \(H\) has zeros in the bias block!"""
         ),
         TextbookBlock.Derivation(
-            title = "Deriving H = [[v̂]_×, 0], Joseph Covariance Update & ESKF Reset",
+            title = """Deriving \(H = \begin{bmatrix}[\hat{\mathbf{v}}]_\times & \mathbf{0}\end{bmatrix}\), Joseph Covariance Update & ES-EKF Reset""",
             steps = listOf(
                 DerivationStep(
                     prose = """Linearize the unit-vector measurement model \(h(\hat{R}\boxplus\delta\boldsymbol{\theta}) = \exp(-[\delta\boldsymbol{\theta}]_\times)\hat{R}^\top \hat{\mathbf{r}}\) around \(\delta\boldsymbol{\theta} = \mathbf{0}\), letting \(\hat{\mathbf{v}} = \hat{R}^\top \hat{\mathbf{r}}\):""",
@@ -115,7 +115,8 @@ Trying to run a standard EKF directly on a \(3\times 3\) rotation matrix (9 redu
                     equationLatex = """P \leftarrow (I - KH)P(I - KH)^\top + K R_{\text{meas}} K^\top"""
                 ),
                 DerivationStep(
-                    prose = """Finally, we inject \(\delta\hat{\boldsymbol{\theta}}\) into the nominal state (\(\hat{R} \leftarrow \hat{R}\exp([\delta\hat{\boldsymbol{\theta}}]_\times)\), \(\hat{\mathbf{b}}_g \leftarrow \hat{\mathbf{b}}_g + \delta\hat{\mathbf{b}}_g\)) and shift the error-state tangent origin via the reset Jacobian \(G = \mathrm{diag}(I - \tfrac{1}{2}[\delta\hat{\boldsymbol{\theta}}]_\times,\; I)\): \(P \leftarrow G P G^\top\)."""
+                    prose = """Finally, we inject \(\delta\hat{\boldsymbol{\theta}}\) into the nominal state (\(\hat{R}^+ = \hat{R}\exp([\delta\hat{\boldsymbol{\theta}}]_\times)\), \(\hat{\mathbf{b}}_g^+ = \hat{\mathbf{b}}_g + \delta\hat{\mathbf{b}}_g\)) and transport the covariance to the new tangent origin. Equating \(\hat{R}\exp([\delta\hat{\boldsymbol{\theta}} + \boldsymbol{\epsilon}]_\times) = \hat{R}^+\exp([\delta\boldsymbol{\theta}^+]_\times)\) directly invokes Chapter 2's right Jacobian: \(\delta\boldsymbol{\theta}^+ \approx J_r(\delta\hat{\boldsymbol{\theta}})\,\boldsymbol{\epsilon} \approx (I - \tfrac{1}{2}[\delta\hat{\boldsymbol{\theta}}]_\times)\,\boldsymbol{\epsilon}\), yielding \(P \leftarrow G P G^\top\) with:""",
+                    equationLatex = """G = \mathrm{diag}\!\left(J_r(\delta\hat{\boldsymbol{\theta}}),\; I_3\right) \approx \mathrm{diag}\!\left(I_3 - \tfrac{1}{2}[\delta\hat{\boldsymbol{\theta}}]_\times,\; I_3\right)"""
                 )
             )
         ),
@@ -131,7 +132,7 @@ Trying to run a standard EKF directly on a \(3\times 3\) rotation matrix (9 redu
         TextbookBlock.Prose(
             """One of the deepest concepts in graduate state estimation is **observability**: given our sensors, which directions of the state error can the filter actually *see* and shrink, and which directions are mathematically invisible?
 
-Rotate the ES-EKF's body attitude covariance into the world ENU frame: \(P_{\theta\theta, W} = \hat{R}_{WB} P_{\theta\theta} \hat{R}_{WB}^\top\). Its diagonal square roots give the live 1-sigma uncertainty of **Roll**, **Pitch**, and **Yaw**."""
+Transport the ES-EKF's local body tangent covariance into the global world ENU frame via the **Adjoint map** \(\mathrm{Ad}(\hat{R}_{WB}) = \hat{R}_{WB}\): \(P_{\theta\theta, W} = \mathrm{Ad}(\hat{R}_{WB}) P_{\theta\theta} \mathrm{Ad}(\hat{R}_{WB})^\top = \hat{R}_{WB} P_{\theta\theta} \hat{R}_{WB}^\top\). Its diagonal square roots give the live 1-sigma **East-tilt**, **North-tilt**, and **Yaw** uncertainties (which coincide with body Roll and Pitch when the phone faces North)."""
         ),
         TextbookBlock.Derivation(
             title = "Proving Yaw Lies in the Nullspace of Gravity-Only Updates",
@@ -141,7 +142,7 @@ Rotate the ES-EKF's body attitude covariance into the world ENU frame: \(P_{\the
                     equationLatex = """H_a \begin{bmatrix} \alpha\,\hat{\mathbf{v}}_a \\ \mathbf{0} \end{bmatrix} = [\hat{\mathbf{v}}_a]_\times (\alpha\,\hat{\mathbf{v}}_a) = \alpha\,(\hat{\mathbf{v}}_a \times \hat{\mathbf{v}}_a) = \mathbf{0}"""
                 ),
                 DerivationStep(
-                    prose = """Because \(\alpha\hat{\mathbf{v}}_a\) lies in the **nullspace** of \(H_a\), gravity innovations carry **identically zero information** about yaw! Therefore, during prediction \(P_{\text{yaw,yaw}}\) grows monotonically by \(+\sigma_g^2 \Delta t\) on every step and is never reduced during updates—whereas roll and pitch (perpendicular to \(\hat{\mathbf{v}}_a\)) are strongly observable and stay tightly bounded!"""
+                    prose = """Because \(\alpha\hat{\mathbf{v}}_a\) lies in the **nullspace** of \(H_a\), gravity innovations carry **identically zero information** about yaw—and by the same coupling, vertical gyro bias \(\delta b_{g,z}\) is also unobservable! During prediction, \(P_{\text{yaw,yaw}}\) therefore grows unboundedly from both gyro white noise (\(\sigma_g^2 t\)) and unobservable bias uncertainty (\(P_{b_z,0} t^2 + \tfrac{1}{3}\sigma_{bg}^2 t^3\)), whereas East/North tilt (perpendicular to \(\hat{\mathbf{v}}_a\)) stays tightly bounded!"""
                 ),
                 DerivationStep(
                     prose = """Adding the magnetometer provides a second non-collinear axis \(\hat{\mathbf{v}}_m\), whose nullspace \(\mathrm{span}(\hat{\mathbf{v}}_m)\) intersects \(\mathrm{span}(\hat{\mathbf{v}}_a)\) only at \(\{\mathbf{0}\}\)—restoring full 3D attitude observability and shrinking all three uncertainty axes simultaneously!"""
@@ -151,7 +152,7 @@ Rotate the ES-EKF's body attitude covariance into the world ENU frame: \(P_{\the
         TextbookBlock.LabCheckpoint(
             title = "Watch 3σ Covariance Cones & Yaw Unobservability Live in 3D",
             prompt = """Open the **Q/R & Cov** lab!
-• **Experiment A (Observability):** Watch the glowing \(3\sigma\) ellipses around the phone's **+Z (tilt, emerald)** and **+Y (heading, amber)** axes. Now toggle **Magnetometer OFF** — watch the emerald tilt ring stay tiny while **Yaw \(3\sigma\)** grows steadily and the amber heading ring stretches horizontally into a wide arc! Flip Magnetometer back **ON** and watch it snap shut instantly.
+• **Experiment A (Observability):** Lay your phone **flat (screen facing up)** and watch the glowing \(3\sigma\) ellipses around the phone's **Body +Z (emerald, pointing up)** and **Body +Y (amber, pointing horizontally)** axes. Toggle **Magnetometer OFF** — watch the emerald +Z ring stay tiny while **Yaw \(3\sigma\)** grows steadily and the amber +Y ring stretches horizontally into a wide arc! Flip Magnetometer back **ON** and watch it snap shut instantly.
 • **Experiment B (Q/R Tradeoff):** Slide **Process Noise Q** and **Meas Noise R** to see uncertainty swell/shrink and test **Accel Shock Gate ON vs. OFF** while shaking your phone!""",
             buttonLabel = "Launch Q/R & Observability Lab",
             targetLabKey = "cov_lab"

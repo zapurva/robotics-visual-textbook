@@ -29,6 +29,7 @@ class ImuSensorHub(
     private val useUncalibrated: Boolean = false,
     private val enabledChannels: Set<ImuSensorChannel> = ImuSensorChannel.entries.toSet(),
     private val recordHistory: Boolean = false,
+    private val emitIntervalNs: Long = DEFAULT_EMIT_INTERVAL_NS,
     private val onAccelSample: ((timestampNs: Long, accel: Vec3) -> Unit)? = null,
     private val onGyroSample: ((timestampNs: Long, omega: Vec3) -> Unit)? = null,
     private val onMagSample: ((timestampNs: Long, mag: Vec3) -> Unit)? = null
@@ -94,7 +95,15 @@ class ImuSensorHub(
     private var magHz = 0.0
 
     private var lastEmitElapsedNs = 0L
+    @Volatile private var resetTimersPending = false
     @Volatile var paused: Boolean = false
+        set(value) {
+            val wasPaused = field
+            field = value
+            if (wasPaused && !value) {
+                resetTimersPending = true
+            }
+        }
 
     private val lifecycleLock = Any()
     private var sensorThread: HandlerThread? = null
@@ -111,14 +120,19 @@ class ImuSensorHub(
     )
     val snapshot: StateFlow<SensorSnapshot> = _snapshot.asStateFlow()
 
+    private fun clearTimers() {
+        lastAccelNs = 0L
+        lastGyroNs = 0L
+        lastMagNs = 0L
+        lastEmitElapsedNs = 0L
+    }
+
     fun start() {
         synchronized(lifecycleLock) {
             if (sensorThread != null) return
 
-            lastAccelNs = 0L
-            lastGyroNs = 0L
-            lastMagNs = 0L
-            lastEmitElapsedNs = 0L
+            clearTimers()
+            resetTimersPending = false
 
             val thread = HandlerThread("ImuSensorThread", Process.THREAD_PRIORITY_MORE_FAVORABLE)
             thread.start()
@@ -160,61 +174,63 @@ class ImuSensorHub(
             sensorManager.unregisterListener(this)
             thread.quitSafely()
             sensorThread = null
-            lastAccelNs = 0L
-            lastGyroNs = 0L
-            lastMagNs = 0L
-            lastEmitElapsedNs = 0L
+            clearTimers()
+            resetTimersPending = false
             CrashStore.logInfo("Sensors", "Stopped listeners")
         }
     }
 
     override fun onSensorChanged(event: SensorEvent) {
         if (paused) return
-        val vals = event.values
-        if (vals.size < 3 || !vals[0].isFinite() || !vals[1].isFinite() || !vals[2].isFinite()) return
+        if (resetTimersPending) {
+            clearTimers()
+            resetTimersPending = false
+        }
 
+        val vals = event.values
         val ts = event.timestamp
 
         when (event.sensor.type) {
             Sensor.TYPE_ACCELEROMETER, Sensor.TYPE_ACCELEROMETER_UNCALIBRATED -> {
-                val v = Vec3(vals[0].toDouble(), vals[1].toDouble(), vals[2].toDouble())
+                val v = SensorSanitizer.finiteVec3OrNull(vals) ?: return
+                if (!SensorSanitizer.isMonotonicTimestamp(lastAccelNs, ts)) return
                 latestAccel = v
                 receivedAccel = true
                 if (recordHistory) accelBuf.add(v)
-                accelHz = smoothHz(accelHz, lastAccelNs, ts)
+                accelHz = SensorSanitizer.smoothHz(accelHz, lastAccelNs, ts)
                 lastAccelNs = ts
                 onAccelSample?.invoke(ts, v)
             }
             Sensor.TYPE_GYROSCOPE, Sensor.TYPE_GYROSCOPE_UNCALIBRATED -> {
-                val v = Vec3(vals[0].toDouble(), vals[1].toDouble(), vals[2].toDouble())
-                if (event.sensor.type == Sensor.TYPE_GYROSCOPE_UNCALIBRATED && vals.size >= 6 &&
-                    vals[3].isFinite() && vals[4].isFinite() && vals[5].isFinite()
-                ) {
-                    androidGyroBias = Vec3(vals[3].toDouble(), vals[4].toDouble(), vals[5].toDouble())
+                val v = SensorSanitizer.finiteVec3OrNull(vals) ?: return
+                if (!SensorSanitizer.isMonotonicTimestamp(lastGyroNs, ts)) return
+                if (event.sensor.type == Sensor.TYPE_GYROSCOPE_UNCALIBRATED) {
+                    SensorSanitizer.finiteVec3OrNull(vals, offset = 3)?.let { androidGyroBias = it }
                 }
                 latestGyro = v
                 receivedGyro = true
                 if (recordHistory) gyroBuf.add(v)
-                gyroHz = smoothHz(gyroHz, lastGyroNs, ts)
+                gyroHz = SensorSanitizer.smoothHz(gyroHz, lastGyroNs, ts)
                 lastGyroNs = ts
                 onGyroSample?.invoke(ts, v)
             }
             Sensor.TYPE_MAGNETIC_FIELD, Sensor.TYPE_MAGNETIC_FIELD_UNCALIBRATED -> {
-                val v = Vec3(vals[0].toDouble(), vals[1].toDouble(), vals[2].toDouble())
-                if (event.sensor.type == Sensor.TYPE_MAGNETIC_FIELD_UNCALIBRATED && vals.size >= 6 &&
-                    vals[3].isFinite() && vals[4].isFinite() && vals[5].isFinite()
-                ) {
-                    androidMagBias = Vec3(vals[3].toDouble(), vals[4].toDouble(), vals[5].toDouble())
+                val v = SensorSanitizer.finiteVec3OrNull(vals) ?: return
+                if (!SensorSanitizer.isMonotonicTimestamp(lastMagNs, ts)) return
+                if (event.sensor.type == Sensor.TYPE_MAGNETIC_FIELD_UNCALIBRATED) {
+                    SensorSanitizer.finiteVec3OrNull(vals, offset = 3)?.let { androidMagBias = it }
                 }
                 latestMag = v
                 receivedMag = true
                 if (recordHistory) magBuf.add(v)
-                magHz = smoothHz(magHz, lastMagNs, ts)
+                magHz = SensorSanitizer.smoothHz(magHz, lastMagNs, ts)
                 lastMagNs = ts
                 onMagSample?.invoke(ts, v)
             }
             Sensor.TYPE_ROTATION_VECTOR, Sensor.TYPE_GAME_ROTATION_VECTOR -> {
+                if (!SensorSanitizer.isValidRotationVector(vals)) return
                 SensorManager.getRotationMatrixFromVector(rotMatrixBuf, vals)
+                if (!SensorSanitizer.isFiniteMatrix9(rotMatrixBuf)) return
                 latestRot = SO3(
                     Mat3(
                         rotMatrixBuf[0].toDouble(), rotMatrixBuf[1].toDouble(), rotMatrixBuf[2].toDouble(),
@@ -226,7 +242,7 @@ class ImuSensorHub(
         }
 
         val nowElapsedNs = SystemClock.elapsedRealtimeNanos()
-        if (nowElapsedNs - lastEmitElapsedNs >= EMIT_INTERVAL_NS) {
+        if (nowElapsedNs - lastEmitElapsedNs >= emitIntervalNs) {
             lastEmitElapsedNs = nowElapsedNs
             _snapshot.value = SensorSnapshot(
                 accel = latestAccel,
@@ -254,15 +270,9 @@ class ImuSensorHub(
         // Handled explicitly in calibration labs
     }
 
-    private fun smoothHz(prevHz: Double, prevTs: Long, currTs: Long): Double {
-        if (prevTs == 0L || currTs <= prevTs) return prevHz
-        val dtSec = (currTs - prevTs) * 1e-9
-        val instHz = (1.0 / dtSec).coerceIn(1.0, 2000.0)
-        return if (prevHz == 0.0) instHz else 0.9 * prevHz + 0.1 * instHz
-    }
-
     companion object {
         private const val PLOT_WINDOW = 160
-        private const val EMIT_INTERVAL_NS = 20_000_000L // 50 Hz
+        const val DEFAULT_EMIT_INTERVAL_NS = 50_000_000L // 20 Hz UI telemetry
+        const val PLOT_EMIT_INTERVAL_NS = 25_000_000L // 40 Hz for live oscilloscope plots
     }
 }

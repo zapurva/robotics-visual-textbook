@@ -4,13 +4,16 @@ import android.annotation.SuppressLint
 import android.graphics.Color as AndroidColor
 import android.os.Handler
 import android.os.Looper
+import android.view.View
 import android.webkit.ConsoleMessage
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import com.robotics.textbook.diagnostics.CrashStore
@@ -79,15 +82,21 @@ private class TextbookJsBridge(
  * native Chromium momentum scrolling, collapsible derivations, notation tables,
  * self-check Q&As, and clickable "Try in Lab" buttons that jump directly into
  * the matching 3D OpenGL lab tab.
+ *
+ * Pass [visible] = false while a chapter's Lab tab is active to keep the WebView
+ * mounted (preserving exact scroll position and expanded derivations) until the user
+ * exits the chapter, at which point [onRelease] destroys the WebView cleanly.
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun TextbookReaderView(
     chapter: TextbookChapter,
     onOpenLab: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    visible: Boolean = true
 ) {
     val fullHtml = remember(chapter) { buildChapterHtml(chapter) }
+    val latestOnOpenLab by rememberUpdatedState(onOpenLab)
 
     AndroidView(
         modifier = modifier.fillMaxSize(),
@@ -96,12 +105,14 @@ fun TextbookReaderView(
                 setBackgroundColor(AndroidColor.parseColor("#0B101B"))
                 isVerticalScrollBarEnabled = true
                 overScrollMode = WebView.OVER_SCROLL_IF_CONTENT_SCROLLS
+                visibility = if (visible) View.VISIBLE else View.GONE
                 settings.apply {
                     javaScriptEnabled = true
                     allowFileAccess = true
                     allowContentAccess = false
                     blockNetworkLoads = true
-                    builtInZoomControls = false
+                    setSupportZoom(true)
+                    builtInZoomControls = true
                     displayZoomControls = false
                 }
                 webChromeClient = object : WebChromeClient() {
@@ -112,9 +123,26 @@ fun TextbookReaderView(
                         return true
                     }
                 }
-                addJavascriptInterface(TextbookJsBridge(onOpenLab), "TextbookBridge")
+                addJavascriptInterface(TextbookJsBridge { key -> latestOnOpenLab(key) }, "TextbookBridge")
+                tag = fullHtml
                 loadDataWithBaseURL(KATEX_ASSET_BASE, fullHtml, "text/html", "UTF-8", null)
             }
+        },
+        update = { wv ->
+            val desiredVis = if (visible) View.VISIBLE else View.GONE
+            if (wv.visibility != desiredVis) {
+                wv.visibility = desiredVis
+            }
+            if (wv.tag != fullHtml) {
+                wv.tag = fullHtml
+                wv.loadDataWithBaseURL(KATEX_ASSET_BASE, fullHtml, "text/html", "UTF-8", null)
+            }
+        },
+        onRelease = { wv ->
+            wv.stopLoading()
+            wv.removeJavascriptInterface("TextbookBridge")
+            wv.loadUrl("about:blank")
+            wv.destroy()
         }
     )
 }
@@ -157,17 +185,39 @@ private fun formatParagraphs(raw: String): String = buildString {
     val paragraphs = raw.trim().split(Regex("\n\\s*\n"))
     for (p in paragraphs) {
         val lines = p.lines().filter { it.isNotBlank() }
-        val allBullets = lines.isNotEmpty() && lines.all { it.trimStart().startsWith("•") }
-        if (allBullets) {
-            append("<ul>")
-            for (line in lines) {
-                val cleaned = line.trimStart().removePrefix("•").trimStart()
-                append("<li>").append(formatRichInline(cleaned)).append("</li>")
+        val proseRun = mutableListOf<String>()
+        val bulletRun = mutableListOf<String>()
+
+        fun flushProse() {
+            if (proseRun.isNotEmpty()) {
+                append("<p>").append(proseRun.joinToString("<br/>") { formatRichInline(it) }).append("</p>")
+                proseRun.clear()
             }
-            append("</ul>")
-        } else {
-            append("<p>").append(lines.joinToString("<br/>") { formatRichInline(it.trim()) }).append("</p>")
         }
+
+        fun flushBullets() {
+            if (bulletRun.isNotEmpty()) {
+                append("<ul>")
+                for (b in bulletRun) {
+                    append("<li>").append(formatRichInline(b)).append("</li>")
+                }
+                append("</ul>")
+                bulletRun.clear()
+            }
+        }
+
+        for (line in lines) {
+            val trimmed = line.trim()
+            if (trimmed.startsWith("•")) {
+                flushProse()
+                bulletRun.add(trimmed.removePrefix("•").trimStart())
+            } else {
+                flushBullets()
+                proseRun.add(trimmed)
+            }
+        }
+        flushProse()
+        flushBullets()
     }
 }
 
@@ -185,11 +235,11 @@ private fun buildChapterHtml(chapter: TextbookChapter): String {
         if (chapter.notation.isNotEmpty()) {
             append("""<div class="notation-card">""")
             append("""<div class="card-kicker">NOTATION &amp; CONVENTIONS</div>""")
-            append("""<table class="notation-table">""")
+            append("""<div class="notation-scroll"><table class="notation-table">""")
             for (item in chapter.notation) {
                 append("""<tr><td class="sym">\(${escapeHtml(item.symbolLatex)}\)</td><td>${formatRichInline(item.meaning)}</td></tr>""")
             }
-            append("""</table></div>""")
+            append("""</table></div></div>""")
         }
 
         // Chapter Blocks
@@ -267,7 +317,7 @@ private fun buildChapterHtml(chapter: TextbookChapter): String {
         <html>
         <head>
           <meta charset="utf-8" />
-          <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+          <meta name="viewport" content="width=device-width, initial-scale=1.0" />
           <link rel="stylesheet" href="katex.min.css" />
           <script src="katex.min.js"></script>
           <script src="contrib/auto-render.min.js"></script>
@@ -374,6 +424,10 @@ private fun buildChapterHtml(chapter: TextbookChapter): String {
               letter-spacing: 1.1px;
               margin-bottom: 8px;
             }
+            .notation-scroll {
+              overflow-x: auto;
+              -webkit-overflow-scrolling: touch;
+            }
             .notation-table {
               width: 100%;
               border-collapse: collapse;
@@ -424,6 +478,9 @@ private fun buildChapterHtml(chapter: TextbookChapter): String {
             .katex {
               color: #F1F5F9;
               font-size: 1.03em;
+            }
+            .notation-table td.sym .katex {
+              color: #FBBF24;
             }
             /* Callout Boxes */
             .callout {

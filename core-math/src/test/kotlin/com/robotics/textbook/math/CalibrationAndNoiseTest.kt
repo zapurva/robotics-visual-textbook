@@ -97,4 +97,56 @@ class CalibrationAndNoiseTest {
         val slope = (ln(pMid.meanAdev()) - ln(p0.meanAdev())) / (ln(pMid.tauSec) - ln(p0.tauSec))
         assertEquals(-0.5, slope, 0.12)
     }
+
+    @Test
+    fun allanVarianceUsesExactIeee952CountAndIsInvariantToHugeConstantBias() {
+        val fs = 100.0
+        // Deterministic 30-sample alternating sequence: y_k = (-1)^k
+        val base = List(30) { k ->
+            val v = if (k % 2 == 0) 1.0 else -1.0
+            Vec3(v, 2.0 * v, -0.5 * v)
+        }
+        val shifted = base.map { it + Vec3(1000.0, -500.0, 250.0) }
+
+        val resBase = AllanVarianceCalculator.compute(base, sampleRateHz = fs)!!
+        val resShifted = AllanVarianceCalculator.compute(shifted, sampleRateHz = fs)!!
+
+        // At m = 1: for y = (+1, -1, +1, ...), every difference y_{k+1} - y_k has magnitude 2,
+        // so sigma_A(tau_0) = sqrt(4 / 2) = sqrt(2) identically across all N - 2*1 + 1 = 29 terms.
+        assertEquals(sqrt(2.0), resBase.points.first().adevX, 1e-12)
+        // Adding a massive constant bias must leave Allan deviation invariant
+        for (i in resBase.points.indices) {
+            assertEquals(resBase.points[i].adevX, resShifted.points[i].adevX, 1e-9)
+            assertEquals(resBase.points[i].adevY, resShifted.points[i].adevY, 1e-9)
+            assertEquals(resBase.points[i].adevZ, resShifted.points[i].adevZ, 1e-9)
+        }
+    }
+
+    @Test
+    fun magnetometerSphereFallbackAndLinearAlgebraFailurePathsWorkCleanly() {
+        // Pure hard-iron shifted sphere with partial/hemisphere coverage (poor ellipsoid conditioning)
+        val trueBias = Vec3(-18.0, 27.5, -11.0)
+        val earthNorm = 45.0
+        // Points on a single cap / 4 non-coplanar directions duplicated -> test sphere fallback / hard-iron recovery
+        val sparseCap = (0 until 40).map { i ->
+            val az = 2.0 * PI * i / 40.0
+            val el = 0.25 + 0.15 * sin(3.0 * az)
+            val u = Vec3(cos(el) * cos(az), cos(el) * sin(az), sin(el))
+            u * earthNorm + trueBias
+        }
+        val fit = MagnetometerCalibrator.fit(sparseCap)
+        assertNotNull(fit)
+        assertEquals(0.0, (fit!!.hardIronBias - trueBias).norm(), 1e-3)
+
+        // LinearAlgebra failure paths: singular system and non-SPD matrix
+        val singular = arrayOf(
+            doubleArrayOf(1.0, 2.0, 3.0),
+            doubleArrayOf(2.0, 4.0, 6.0),
+            doubleArrayOf(1.0, 1.0, 1.0)
+        )
+        assertTrue(LinearAlgebra.solveLinearSystem(singular, doubleArrayOf(1.0, 2.0, 3.0)) == null)
+
+        val indefinite = Mat3(1.0, 0.0, 0.0, 0.0, -2.0, 0.0, 0.0, 0.0, 3.0)
+        assertTrue(LinearAlgebra.symmetricMatrixSqrt(indefinite) == null)
+    }
 }

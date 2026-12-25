@@ -18,10 +18,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -43,6 +41,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,15 +52,13 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.robotics.textbook.gl.GlSceneRenderer
 import com.robotics.textbook.gl.SceneBody
 import com.robotics.textbook.gl.SceneState
 import com.robotics.textbook.gl.SceneTrail
 import com.robotics.textbook.gl.Viewport3D
-import com.robotics.textbook.math.ErrorStateEkf
-import com.robotics.textbook.math.MahonyComplementaryFilter
 import com.robotics.textbook.math.SO3
-import com.robotics.textbook.math.So3Integrator
 import com.robotics.textbook.math.StaticAttitudeSolver
 import com.robotics.textbook.math.Vec3
 import com.robotics.textbook.sensors.BindSensorHubToLifecycle
@@ -71,10 +68,11 @@ import com.robotics.textbook.ui.components.LatexFormulaCard
 import com.robotics.textbook.ui.components.SensorAvailabilityBanner
 import com.robotics.textbook.ui.components.TextbookReaderView
 import com.robotics.textbook.ui.theme.LabColors
-import kotlinx.coroutines.flow.MutableStateFlow
+import com.robotics.textbook.ui.theme.LabIcons
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.pow
+import java.util.Locale
 
 private enum class Chapter5Tab(val label: String) {
     READ("Read"),
@@ -88,22 +86,6 @@ private enum class Challenger(val label: String) {
     STATIC_WAHBA("Wahba"),
     ANDROID_OS("Android OS")
 }
-
-private data class FusionLabState(
-    val rEkf: SO3 = SO3.IDENTITY,
-    val rMahony: SO3 = SO3.IDENTITY,
-    val rGyro: SO3 = SO3.IDENTITY,
-    val rStatic: SO3 = SO3.IDENTITY,
-    val ekfBias: Vec3 = Vec3.ZERO,
-    val mahonyBias: Vec3 = Vec3.ZERO,
-    val sigmasDeg: Vec3 = Vec3(5.0, 5.0, 5.0),
-    val upEllipse: List<Vec3> = emptyList(),
-    val fwdEllipse: List<Vec3> = emptyList(),
-    val accelInnov: Double = 0.0,
-    val magInnov: Double = 0.0,
-    val accelGated: Boolean = false,
-    val magFallbackActive: Boolean = false
-)
 
 /**
  * Computes the shortest-arc tilt rotation R_WB aligning body specific force [accel]
@@ -126,60 +108,44 @@ private fun tiltOnlyRotationFromAccel(accel: Vec3): SO3 {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun Chapter5Screen(onBack: () -> Unit) {
+fun Chapter5Screen(
+    onBack: () -> Unit,
+    vm: Chapter5LabViewModel = viewModel()
+) {
     val context = LocalContext.current
     val renderer = remember { GlSceneRenderer() }
 
-    var activeTab by remember { mutableStateOf(Chapter5Tab.READ) }
-    var overlay by remember { mutableStateOf(false) }
+    var activeTab by rememberSaveable { mutableStateOf(Chapter5Tab.READ) }
+    var overlay by rememberSaveable { mutableStateOf(false) }
     var paused by remember { mutableStateOf(false) }
-    var challenger by remember { mutableStateOf(Challenger.MAHONY) }
+    var challenger by rememberSaveable { mutableStateOf(Challenger.MAHONY) }
 
     // Interactive Filter Tuning & Observability Controls
-    var accelGateEnabled by remember { mutableStateOf(true) }
-    var injectBias by remember { mutableStateOf(false) }
+    var accelGateEnabled by rememberSaveable { mutableStateOf(true) }
+    var injectBias by rememberSaveable { mutableStateOf(false) }
     // Log10 sliders: Q gyro sigma in [0.005..0.25], R meas sigma in [0.02..0.80]
-    var qLogSlider by remember { mutableFloatStateOf(-1.6f) } // ~0.025 rad/sqrt(s)
-    var rLogSlider by remember { mutableFloatStateOf(-0.92f) } // ~0.12
+    var qLogSlider by rememberSaveable { mutableFloatStateOf(-1.6f) } // ~0.025 rad/sqrt(s)
+    var rLogSlider by rememberSaveable { mutableFloatStateOf(-0.92f) } // ~0.12
 
-    val filterLock = remember { Any() }
-    val ekf = remember { ErrorStateEkf(gyroNoiseSigma = 0.025, biasWalkSigma = 0.015, accelMeasSigma = 0.12, magMeasSigma = 0.22) }
-    val mahony = remember { MahonyComplementaryFilter(kp = 1.6, ki = 0.45) }
-    val pureGyro = remember { So3Integrator() }
-
-    val stateFlow = remember { MutableStateFlow(FusionLabState()) }
-    val labState by stateFlow.collectAsState()
-
-    val runtime = remember {
-        object {
-            var lastGyroNs = 0L
-            var lastEmitNs = 0L
-            var firstAccelNs = 0L
-            var latestAccel = Vec3(0.0, 0.0, 9.81)
-            var latestMag = Vec3(0.0, 25.0, -40.0)
-            var hasRealAccel = false
-            var hasRealMag = false
-            var refDipRad = 30.0 * PI / 180.0
-            var initialized = false
-            var magFallbackTriggered = false
-            @Volatile var hasMagHardware = true
-            @Volatile var syntheticBiasActive = false
-        }
-    }
+    val filterLock = vm.filterLock
+    val ekf = vm.ekf
+    val mahony = vm.mahony
+    val pureGyro = vm.pureGyro
+    val labState by vm.stateFlow.collectAsState()
 
     fun emitFusionStateLocked() {
-        val staticR = if (runtime.hasRealAccel && runtime.hasRealMag && runtime.latestMag.norm() > 10.0) {
+        val staticR = if (vm.hasRealAccel && vm.hasRealMag && vm.latestMag.norm() > 10.0) {
             StaticAttitudeSolver.solveWahbaSvd(
-                runtime.latestAccel,
-                runtime.latestMag,
-                runtime.refDipRad
+                vm.latestAccel,
+                vm.latestMag,
+                vm.refDipRad
             ).rotation
-        } else if (runtime.hasRealAccel && runtime.latestAccel.norm() > 5.0) {
-            tiltOnlyRotationFromAccel(runtime.latestAccel)
+        } else if (vm.hasRealAccel && vm.latestAccel.norm() > 5.0) {
+            tiltOnlyRotationFromAccel(vm.latestAccel)
         } else {
             SO3.IDENTITY
         }
-        stateFlow.value = FusionLabState(
+        vm.stateFlow.value = FusionLabState(
             rEkf = ekf.rotation,
             rMahony = mahony.rotation,
             rGyro = pureGyro.rotation,
@@ -192,7 +158,7 @@ fun Chapter5Screen(onBack: () -> Unit) {
             accelInnov = ekf.lastAccelInnovation,
             magInnov = ekf.lastMagInnovation,
             accelGated = ekf.accelGatedOut,
-            magFallbackActive = !runtime.hasMagHardware || runtime.magFallbackTriggered
+            magFallbackActive = !vm.hasMagHardware || vm.magFallbackTriggered
         )
     }
 
@@ -204,13 +170,13 @@ fun Chapter5Screen(onBack: () -> Unit) {
             recordHistory = false,
             onAccelSample = { tsNs, accel ->
                 synchronized(filterLock) {
-                    runtime.latestAccel = accel
-                    runtime.hasRealAccel = true
-                    if (runtime.firstAccelNs == 0L) runtime.firstAccelNs = tsNs
+                    vm.latestAccel = accel
+                    vm.hasRealAccel = true
+                    if (vm.firstAccelNs == 0L) vm.firstAccelNs = tsNs
 
-                    if (!runtime.initialized && accel.norm() > 5.0) {
-                        val noMagHardware = !runtime.hasMagHardware
-                        val magTimedOut = (tsNs - runtime.firstAccelNs) >= 500_000_000L
+                    if (!vm.initialized && accel.norm() > 5.0) {
+                        val noMagHardware = !vm.hasMagHardware
+                        val magTimedOut = (tsNs - vm.firstAccelNs) >= 500_000_000L
                         if (noMagHardware || magTimedOut) {
                             val initR = tiltOnlyRotationFromAccel(accel)
                             ekf.useMagnetometer = false
@@ -218,63 +184,63 @@ fun Chapter5Screen(onBack: () -> Unit) {
                             ekf.reset(initialRotation = initR, initAttitudeSigmaRad = 0.12, initBiasSigmaRadPerSec = 0.06)
                             mahony.reset(initialRotation = initR)
                             pureGyro.reset(initR)
-                            runtime.magFallbackTriggered = true
-                            runtime.initialized = true
+                            vm.magFallbackTriggered = true
+                            vm.initialized = true
                             emitFusionStateLocked()
                         }
-                    } else if (runtime.initialized) {
+                    } else if (vm.initialized) {
                         ekf.updateAccelerometer(accel)
                     }
                 }
             },
             onMagSample = { _, mag ->
                 synchronized(filterLock) {
-                    runtime.latestMag = mag
-                    runtime.hasRealMag = true
-                    if (!runtime.initialized &&
-                        runtime.hasRealAccel &&
-                        runtime.latestAccel.norm() > 5.0 &&
+                    vm.latestMag = mag
+                    vm.hasRealMag = true
+                    if (!vm.initialized &&
+                        vm.hasRealAccel &&
+                        vm.latestAccel.norm() > 5.0 &&
                         mag.norm() > 10.0
                     ) {
-                        runtime.refDipRad = StaticAttitudeSolver.estimateDipAngleRad(runtime.latestAccel, mag)
-                        val initR = StaticAttitudeSolver.solveWahbaSvd(runtime.latestAccel, mag, runtime.refDipRad).rotation
+                        vm.refDipRad = StaticAttitudeSolver.estimateDipAngleRad(vm.latestAccel, mag)
+                        val initR = StaticAttitudeSolver.solveWahbaSvd(vm.latestAccel, mag, vm.refDipRad).rotation
                         ekf.reset(initialRotation = initR, initAttitudeSigmaRad = 0.12, initBiasSigmaRadPerSec = 0.06)
                         mahony.reset(initialRotation = initR)
                         pureGyro.reset(initR)
-                        runtime.magFallbackTriggered = false
-                        runtime.initialized = true
+                        vm.magFallbackTriggered = false
+                        vm.initialized = true
                         emitFusionStateLocked()
-                    } else if (runtime.initialized) {
-                        if (runtime.magFallbackTriggered &&
-                            runtime.hasRealAccel &&
-                            runtime.latestAccel.norm() > 5.0 &&
+                    } else if (vm.initialized) {
+                        if (vm.magFallbackTriggered &&
+                            vm.hasRealAccel &&
+                            vm.latestAccel.norm() > 5.0 &&
                             mag.norm() > 10.0
                         ) {
-                            runtime.refDipRad = StaticAttitudeSolver.estimateDipAngleRad(runtime.latestAccel, mag)
-                            runtime.magFallbackTriggered = false
+                            vm.refDipRad = StaticAttitudeSolver.estimateDipAngleRad(vm.latestAccel, mag)
+                            vm.magFallbackTriggered = false
                         }
-                        ekf.updateMagnetometer(mag, runtime.refDipRad)
+                        ekf.updateMagnetometer(mag, vm.refDipRad)
                     }
                 }
             },
             onGyroSample = { tsNs, rawOmega ->
                 synchronized(filterLock) {
-                    val prev = runtime.lastGyroNs
-                    runtime.lastGyroNs = tsNs
-                    if (runtime.initialized && prev > 0L && tsNs > prev) {
+                    val prev = vm.lastGyroNs
+                    vm.lastGyroNs = tsNs
+                    if (vm.initialized && prev > 0L && tsNs > prev) {
                         val dt = ((tsNs - prev) * 1e-9).coerceIn(0.0, 0.05)
-                        val omegaInput = if (runtime.syntheticBiasActive) {
+                        val omegaInput = if (vm.syntheticBiasActive) {
                             rawOmega + Vec3(0.15, -0.10, 0.12)
                         } else {
                             rawOmega
                         }
 
                         ekf.predict(omegaInput, dt)
-                        mahony.step(omegaInput, runtime.latestAccel, runtime.latestMag, runtime.refDipRad, dt)
+                        mahony.step(omegaInput, vm.latestAccel, vm.latestMag, vm.refDipRad, dt)
                         pureGyro.step(omegaInput, dt)
 
-                        if (tsNs - runtime.lastEmitNs >= 25_000_000L) {
-                            runtime.lastEmitNs = tsNs
+                        if (tsNs - vm.lastEmitNs >= 40_000_000L) {
+                            vm.lastEmitNs = tsNs
                             emitFusionStateLocked()
                         }
                     }
@@ -282,9 +248,8 @@ fun Chapter5Screen(onBack: () -> Unit) {
             }
         )
     }
-    runtime.hasMagHardware = sensorHub.hasMag
 
-    var magEnabled by remember { mutableStateOf(sensorHub.hasMag) }
+    var magEnabled by rememberSaveable { mutableStateOf(sensorHub.hasMag) }
     LaunchedEffect(labState.magFallbackActive) {
         if (labState.magFallbackActive) {
             magEnabled = false
@@ -298,43 +263,46 @@ fun Chapter5Screen(onBack: () -> Unit) {
         sensorHub = sensorHub,
         enabled = isLabTab,
         onBeforeStart = {
-            synchronized(filterLock) { runtime.lastGyroNs = 0L }
+            synchronized(filterLock) { vm.lastGyroNs = 0L }
         }
     )
 
     fun resetAllFilters() {
         synchronized(filterLock) {
-            val initR = if (runtime.hasRealAccel && runtime.hasRealMag &&
-                runtime.latestAccel.norm() > 5.0 && runtime.latestMag.norm() > 10.0
+            val initR = if (vm.hasRealAccel && vm.hasRealMag &&
+                vm.latestAccel.norm() > 5.0 && vm.latestMag.norm() > 10.0
             ) {
-                runtime.refDipRad = StaticAttitudeSolver.estimateDipAngleRad(runtime.latestAccel, runtime.latestMag)
-                StaticAttitudeSolver.solveWahbaSvd(runtime.latestAccel, runtime.latestMag, runtime.refDipRad).rotation
-            } else if (runtime.hasRealAccel && runtime.latestAccel.norm() > 5.0) {
-                tiltOnlyRotationFromAccel(runtime.latestAccel)
+                vm.refDipRad = StaticAttitudeSolver.estimateDipAngleRad(vm.latestAccel, vm.latestMag)
+                StaticAttitudeSolver.solveWahbaSvd(vm.latestAccel, vm.latestMag, vm.refDipRad).rotation
+            } else if (vm.hasRealAccel && vm.latestAccel.norm() > 5.0) {
+                tiltOnlyRotationFromAccel(vm.latestAccel)
             } else {
                 SO3.IDENTITY
             }
             ekf.reset(initialRotation = initR, initAttitudeSigmaRad = 0.12, initBiasSigmaRadPerSec = 0.06)
             mahony.reset(initialRotation = initR)
             pureGyro.reset(initR)
-            runtime.lastGyroNs = 0L
-            runtime.initialized = true
+            vm.lastGyroNs = 0L
+            vm.initialized = true
             emitFusionStateLocked()
         }
     }
 
-    // Apply live tuning parameters cleanly
+    // Apply live tuning parameters off-composition so sensor thread never blocks Compose layout
     val qSigma = 10.0.pow(qLogSlider.toDouble())
     val rSigma = 10.0.pow(rLogSlider.toDouble())
-    synchronized(filterLock) {
-        ekf.gyroNoiseSigma = qSigma
-        ekf.accelMeasSigma = rSigma
-        ekf.magMeasSigma = (rSigma * 1.6).coerceAtLeast(0.03)
-        val effectiveMag = magEnabled && sensorHub.hasMag && !runtime.magFallbackTriggered
-        ekf.useMagnetometer = effectiveMag
-        ekf.accelGateEnabled = accelGateEnabled
-        mahony.useMagnetometer = effectiveMag
-        runtime.syntheticBiasActive = injectBias
+    LaunchedEffect(qSigma, rSigma, magEnabled, accelGateEnabled, injectBias, labState.magFallbackActive, sensorHub.hasMag) {
+        vm.hasMagHardware = sensorHub.hasMag
+        synchronized(filterLock) {
+            ekf.gyroNoiseSigma = qSigma
+            ekf.accelMeasSigma = rSigma
+            ekf.magMeasSigma = (rSigma * 1.6).coerceAtLeast(0.03)
+            val effectiveMag = magEnabled && sensorHub.hasMag && !vm.magFallbackTriggered
+            ekf.useMagnetometer = effectiveMag
+            ekf.accelGateEnabled = accelGateEnabled
+            mahony.useMagnetometer = effectiveMag
+            vm.syntheticBiasActive = injectBias
+        }
     }
 
     val challengerRot = when (challenger) {
@@ -377,10 +345,10 @@ fun Chapter5Screen(onBack: () -> Unit) {
             showUnitSphere = true,
             showWorldAxes = true,
             trails = listOf(
-                // Emerald 3-sigma tilt uncertainty cone around +Z (Up)
-                SceneTrail(labState.upEllipse, 0.06f, 0.73f, 0.51f, breakJumpThreshold = 10.0),
-                // Amber 3-sigma heading uncertainty cone around +Y (Forward)
-                SceneTrail(labState.fwdEllipse, 0.98f, 0.75f, 0.14f, breakJumpThreshold = 10.0)
+                // Emerald 3-sigma tilt uncertainty cone around +Z (Up) — uniform alpha (no seam)
+                SceneTrail(labState.upEllipse, 0.06f, 0.73f, 0.51f, breakJumpThreshold = 10.0, fadeAlongTrail = false),
+                // Amber 3-sigma heading uncertainty cone around +Y (Forward) — uniform alpha (no seam)
+                SceneTrail(labState.fwdEllipse, 0.98f, 0.75f, 0.14f, breakJumpThreshold = 10.0, fadeAlongTrail = false)
             )
         )
 
@@ -398,7 +366,7 @@ fun Chapter5Screen(onBack: () -> Unit) {
                             text = when {
                                 !isLabTab -> "Standalone Textbook • Track 1 Finale"
                                 paused -> "PAUSED — Drag to inspect 3D"
-                                else -> "LIVE • ES-EKF ${"%.0f".format(snapshot.gyroHz)} Hz"
+                                else -> "LIVE • ES-EKF ${"%.0f".format(Locale.US, snapshot.gyroHz)} Hz"
                             },
                             color = if (isLabTab && paused) LabColors.Accel else LabColors.TextSecondary,
                             fontSize = 11.sp,
@@ -416,16 +384,16 @@ fun Chapter5Screen(onBack: () -> Unit) {
                         IconButton(onClick = {
                             paused = !paused
                             sensorHub.paused = paused
-                            if (!paused) synchronized(filterLock) { runtime.lastGyroNs = 0L }
+                            if (!paused) synchronized(filterLock) { vm.lastGyroNs = 0L }
                         }) {
                             Icon(
-                                if (paused) Icons.Default.PlayArrow else Icons.Default.Pause,
+                                if (paused) Icons.Default.PlayArrow else LabIcons.Pause,
                                 contentDescription = if (paused) "Resume" else "Pause",
                                 tint = if (paused) LabColors.Accel else LabColors.TextPrimary
                             )
                         }
                         IconButton(onClick = { resetAllFilters() }) {
-                            Icon(Icons.Default.RestartAlt, contentDescription = "Reset Filters")
+                            Icon(LabIcons.RestartAlt, contentDescription = "Reset Filters")
                         }
                         IconButton(onClick = { renderer.camera.reset() }) {
                             Icon(Icons.Default.Refresh, contentDescription = "Reset Camera")
@@ -466,7 +434,7 @@ fun Chapter5Screen(onBack: () -> Unit) {
                             .clip(RoundedCornerShape(7.dp))
                             .background(if (selected) LabColors.Accent else Color.Transparent)
                             .clickable { activeTab = tab }
-                            .padding(vertical = 8.dp),
+                            .padding(horizontal = 4.dp, vertical = 10.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -474,13 +442,18 @@ fun Chapter5Screen(onBack: () -> Unit) {
                             color = if (selected) LabColors.Background else LabColors.TextSecondary,
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold,
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                         )
                     }
                 }
             }
 
-            if (activeTab == Chapter5Tab.READ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
                 TextbookReaderView(
                     chapter = CHAPTER_5_TEXTBOOK,
                     onOpenLab = { key ->
@@ -489,305 +462,311 @@ fun Chapter5Screen(onBack: () -> Unit) {
                             "cov_lab" -> activeTab = Chapter5Tab.QR_COV
                         }
                     },
-                    modifier = Modifier.weight(1f)
+                    visible = activeTab == Chapter5Tab.READ,
+                    modifier = Modifier.fillMaxSize()
                 )
-            } else {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    if (!sensorHub.hasMag || labState.magFallbackActive) {
-                        SensorAvailabilityBanner(
-                            message = "No magnetometer detected — running gravity-only tilt estimation (yaw unobservable)."
-                        )
-                    }
 
-                    // 3D OpenGL ES 3.0 Viewport
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(290.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .border(1.dp, LabColors.Border, RoundedCornerShape(16.dp))
-                    ) {
-                        Viewport3D(sceneState = sceneState, renderer = renderer, modifier = Modifier.fillMaxSize())
-
-                        if (activeTab == Chapter5Tab.FILTER_ARENA) {
-                            Row(
-                                modifier = Modifier
-                                    .align(Alignment.TopStart)
-                                    .padding(10.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(LabColors.Surface.copy(alpha = 0.85f))
-                                    .border(1.dp, LabColors.Border, RoundedCornerShape(10.dp))
-                                    .padding(3.dp),
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                SmallPill("Side-by-Side", !overlay) { overlay = false }
-                                SmallPill("Overlay", overlay) { overlay = true }
-                            }
-                        } else {
-                            Text(
-                                text = if (magEnabled) "OBSERVABLE (3 DOF)" else "YAW UNOBSERVABLE!",
-                                color = if (magEnabled) LabColors.Success else LabColors.Danger,
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                fontFamily = FontFamily.Monospace,
-                                modifier = Modifier
-                                    .align(Alignment.TopStart)
-                                    .padding(10.dp)
-                                    .background(LabColors.Surface.copy(alpha = 0.9f), RoundedCornerShape(8.dp))
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
-                        }
-
-                        if (labState.accelGated) {
-                            Text(
-                                text = "ACCEL SHOCK GATED",
-                                color = LabColors.TextPrimary,
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                fontFamily = FontFamily.Monospace,
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(10.dp)
-                                    .background(LabColors.Accel.copy(alpha = 0.9f), RoundedCornerShape(8.dp))
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
-                        }
-
-                        // Bottom-left Legend
-                        Row(
-                            modifier = Modifier
-                                .align(Alignment.BottomStart)
-                                .padding(10.dp)
-                                .background(LabColors.Background.copy(alpha = 0.78f), RoundedCornerShape(8.dp))
-                                .padding(horizontal = 8.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            if (activeTab == Chapter5Tab.FILTER_ARENA) {
-                                Text("■ ES-EKF (6-DOF)", color = LabColors.Accent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
-                                Text("■ ${challenger.label}", color = LabColors.Accel, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
-                            } else {
-                                Text("◯ +Z Tilt 3σ", color = LabColors.Success, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
-                                Text("◯ +Y Heading 3σ", color = LabColors.Accel, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-
-                    // Live Offline LaTeX Formula Strip
-                    if (activeTab == Chapter5Tab.FILTER_ARENA) {
-                        LatexFormulaCard(
-                            latex = """\hat{R} \leftarrow \hat{R}\boxplus \delta\hat{\boldsymbol{\theta}}, \quad \delta\hat{\mathbf{x}} = K(\mathbf{z} - \hat{R}^\top \hat{\mathbf{r}}), \quad \hat{\mathbf{b}}_g \leftarrow \hat{\mathbf{b}}_g + \delta\hat{\mathbf{b}}_g""",
-                            accentHex = "#38BDF8"
-                        )
-                    } else {
-                        LatexFormulaCard(
-                            latex = """P \leftarrow F_x P F_x^\top + Q_d, \quad H_a = \begin{bmatrix}[\hat{\mathbf{v}}_a]_\times & \mathbf{0}\end{bmatrix} \implies \text{yaw} \in \ker(H_a)""",
-                            accentHex = "#FBBF24"
-                        )
-                    }
-
-                    // Telemetry & Interactive Controls Card
+                if (activeTab != Chapter5Tab.READ) {
                     Column(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .background(LabColors.Surface, RoundedCornerShape(14.dp))
-                            .border(1.dp, LabColors.Border, RoundedCornerShape(14.dp))
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                            .fillMaxSize()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        if (activeTab == Chapter5Tab.FILTER_ARENA) {
-                            val splitDeg = StaticAttitudeSolver.radToDeg((challengerRot boxminus labState.rEkf).norm())
+                        if (!sensorHub.hasMag || labState.magFallbackActive) {
+                            SensorAvailabilityBanner(
+                                message = "No magnetometer detected — running gravity-only tilt estimation (yaw unobservable)."
+                            )
+                        }
 
-                            // Challenger selector pills
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text("Compare ES-EKF Against:", color = LabColors.TextSecondary, fontSize = 11.5.sp)
+                        // Pinned 3D OpenGL ES 3.0 Viewport (outside scroll to prevent SurfaceView clip bleed)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(255.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .border(1.dp, LabColors.Border, RoundedCornerShape(16.dp))
+                        ) {
+                            Viewport3D(sceneState = sceneState, renderer = renderer, modifier = Modifier.fillMaxSize())
+
+                            if (activeTab == Chapter5Tab.FILTER_ARENA) {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .padding(10.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(LabColors.Surface.copy(alpha = 0.85f))
+                                        .border(1.dp, LabColors.Border, RoundedCornerShape(10.dp))
+                                        .padding(3.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
-                                    Challenger.entries.forEach { c ->
-                                        val sel = challenger == c
-                                        Box(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(if (sel) LabColors.Accel.copy(alpha = 0.2f) else LabColors.Background)
-                                                .border(1.dp, if (sel) LabColors.Accel else LabColors.Border, RoundedCornerShape(8.dp))
-                                                .clickable { challenger = c }
-                                                .padding(vertical = 7.dp),
-                                            contentAlignment = Alignment.Center
+                                    SmallPill("Side-by-Side", !overlay) { overlay = false }
+                                    SmallPill("Overlay", overlay) { overlay = true }
+                                }
+                            } else {
+                                Text(
+                                    text = if (magEnabled) "OBSERVABLE (3 DOF)" else "YAW UNOBSERVABLE!",
+                                    color = if (magEnabled) LabColors.Success else LabColors.Danger,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Monospace,
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .padding(10.dp)
+                                        .background(LabColors.Surface.copy(alpha = 0.9f), RoundedCornerShape(8.dp))
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+
+                            if (labState.accelGated) {
+                                Text(
+                                    text = "ACCEL SHOCK GATED",
+                                    color = LabColors.Background,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Monospace,
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(10.dp)
+                                        .background(LabColors.Accel.copy(alpha = 0.95f), RoundedCornerShape(8.dp))
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+
+                            // Bottom-left Legend
+                            Row(
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .padding(10.dp)
+                                    .background(LabColors.Background.copy(alpha = 0.78f), RoundedCornerShape(8.dp))
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                if (activeTab == Chapter5Tab.FILTER_ARENA) {
+                                    Text("■ ES-EKF (6-DOF)", color = LabColors.Accent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                                    Text("■ ${challenger.label}", color = LabColors.Accel, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                                } else {
+                                    Text("◯ Body +Z 3σ", color = LabColors.Success, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                                    Text("◯ Body +Y 3σ", color = LabColors.Accel, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+
+                        // Scrollable Formula Strip + Telemetry & Interactive Controls below pinned 3D viewport
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            // Single reused LatexFormulaCard across Lab tabs (avoids WebView teardown/recreation)
+                            val (activeFormula, activeAccent) = if (activeTab == Chapter5Tab.FILTER_ARENA) {
+                                """\hat{R} \leftarrow \hat{R}\boxplus \delta\hat{\boldsymbol{\theta}}, \quad \delta\hat{\mathbf{x}} = K(\mathbf{z} - \hat{R}^\top \hat{\mathbf{r}}), \quad \hat{\mathbf{b}}_g \leftarrow \hat{\mathbf{b}}_g + \delta\hat{\mathbf{b}}_g""" to "#38BDF8"
+                            } else {
+                                """P \leftarrow F_x P F_x^\top + Q_d, \quad H_a = \begin{bmatrix}[\hat{\mathbf{v}}_a]_\times & \mathbf{0}\end{bmatrix} \implies \text{yaw} \in \ker(H_a)""" to "#FBBF24"
+                            }
+                            LatexFormulaCard(latex = activeFormula, accentHex = activeAccent)
+
+                            // Telemetry & Interactive Controls Card
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(LabColors.Surface, RoundedCornerShape(14.dp))
+                                    .border(1.dp, LabColors.Border, RoundedCornerShape(14.dp))
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                if (activeTab == Chapter5Tab.FILTER_ARENA) {
+                                    val splitDeg = StaticAttitudeSolver.radToDeg((challengerRot boxminus labState.rEkf).norm())
+
+                                    // Challenger selector pills
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text("Compare ES-EKF Against:", color = LabColors.TextSecondary, fontSize = 11.5.sp)
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Challenger.entries.forEach { c ->
+                                                val sel = challenger == c
+                                                Box(
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .background(if (sel) LabColors.Accel.copy(alpha = 0.2f) else LabColors.Background)
+                                                        .border(1.dp, if (sel) LabColors.Accel else LabColors.Border, RoundedCornerShape(8.dp))
+                                                        .clickable { challenger = c }
+                                                        .padding(horizontal = 3.dp, vertical = 10.dp),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Text(
+                                                        text = c.label,
+                                                        color = if (sel) LabColors.Accel else LabColors.TextSecondary,
+                                                        fontSize = 10.5.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        maxLines = 1,
+                                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        StatReadout("Split Angle", "${"%.2f".format(Locale.US, splitDeg)}°", if (splitDeg > 8.0) LabColors.Accel else LabColors.Success)
+                                        StatReadout("Accel Innov", "${"%.3f".format(Locale.US, labState.accelInnov)}", LabColors.Gyro)
+                                        StatReadout("Mag Innov", "${"%.3f".format(Locale.US, labState.magInnov)}", LabColors.Mag)
+                                    }
+
+                                    // Online Gyro Bias Estimation Readout
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(LabColors.Background, RoundedCornerShape(10.dp))
+                                            .border(1.dp, LabColors.Border, RoundedCornerShape(10.dp))
+                                            .padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = if (injectBias) "Injected Synthetic Bias = (+0.150, −0.100, +0.120) rad/s" else "Online Bias Estimates (rad/s)",
+                                            color = if (injectBias) LabColors.Danger else LabColors.Accent,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = "ES-EKF b̂_g = (${"%+.3f".format(Locale.US, labState.ekfBias.x)}, ${"%+.3f".format(Locale.US, labState.ekfBias.y)}, ${"%+.3f".format(Locale.US, labState.ekfBias.z)})",
+                                            color = LabColors.Accent,
+                                            fontSize = 11.sp,
+                                            fontFamily = FontFamily.Monospace
+                                        )
+                                        Text(
+                                            text = "Mahony b̂_g = (${"%+.3f".format(Locale.US, labState.mahonyBias.x)}, ${"%+.3f".format(Locale.US, labState.mahonyBias.y)}, ${"%+.3f".format(Locale.US, labState.mahonyBias.z)})",
+                                            color = LabColors.Accel,
+                                            fontSize = 11.sp,
+                                            fontFamily = FontFamily.Monospace
+                                        )
+                                    }
+
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Button(
+                                            onClick = { injectBias = !injectBias },
+                                            modifier = Modifier.weight(1f),
+                                            shape = RoundedCornerShape(10.dp),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = if (injectBias) LabColors.Danger else LabColors.SurfaceVariant,
+                                                contentColor = LabColors.TextPrimary
+                                            )
                                         ) {
                                             Text(
-                                                text = c.label,
-                                                color = if (sel) LabColors.Accel else LabColors.TextSecondary,
-                                                fontSize = 10.5.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1
+                                                text = if (injectBias) "Stop Fake Bias" else "Inject +0.15 Bias",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold
                                             )
                                         }
+                                        OutlinedButton(onClick = { resetAllFilters() }, shape = RoundedCornerShape(10.dp)) {
+                                            Text("Reset", fontSize = 12.sp, color = LabColors.Accent)
+                                        }
+                                    }
+                                } else {
+                                    // Tab 3: Q/R Tuning & Observability (World-ENU Adjoint tangent 3σ)
+                                    val tiltE3 = labState.sigmasDeg.x * 3.0
+                                    val tiltN3 = labState.sigmasDeg.y * 3.0
+                                    val yaw3 = labState.sigmasDeg.z * 3.0
+
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        StatReadout("Tilt-E 3σ", "${"%.1f".format(Locale.US, tiltE3)}°", LabColors.Success)
+                                        StatReadout("Tilt-N 3σ", "${"%.1f".format(Locale.US, tiltN3)}°", LabColors.Success)
+                                        StatReadout(
+                                            "Yaw 3σ",
+                                            "${"%.1f".format(Locale.US, yaw3)}°",
+                                            if (!magEnabled && yaw3 > 12.0) LabColors.Danger else LabColors.Accel
+                                        )
+                                    }
+
+                                    // Observability & Shock Gate Switches
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(LabColors.Background, RoundedCornerShape(10.dp))
+                                            .border(1.dp, LabColors.Border, RoundedCornerShape(10.dp))
+                                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text("Magnetometer Updates", color = LabColors.TextPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                                            Text(
+                                                text = if (magEnabled) "Anchors yaw — all 3 axes observable" else "OFF: watch Yaw 3σ fan out unbounded!",
+                                                color = if (magEnabled) LabColors.TextSecondary else LabColors.Danger,
+                                                fontSize = 11.sp
+                                            )
+                                        }
+                                        Switch(
+                                            checked = magEnabled,
+                                            onCheckedChange = { magEnabled = it },
+                                            colors = SwitchDefaults.colors(checkedTrackColor = LabColors.Accent)
+                                        )
+                                    }
+
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(LabColors.Background, RoundedCornerShape(10.dp))
+                                            .border(1.dp, LabColors.Border, RoundedCornerShape(10.dp))
+                                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text("Accel Linear-Shock Gate", color = LabColors.TextPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                                            Text("Rejects accel update when |‖f‖ − g| > 1.8 m/s²", color = LabColors.TextSecondary, fontSize = 11.sp)
+                                        }
+                                        Switch(
+                                            checked = accelGateEnabled,
+                                            onCheckedChange = { accelGateEnabled = it },
+                                            colors = SwitchDefaults.colors(checkedTrackColor = LabColors.Success)
+                                        )
+                                    }
+
+                                    // Q and R noise sliders
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text("Process Noise Q (σ_g)", color = LabColors.TextSecondary, fontSize = 11.5.sp)
+                                            Text("${"%.3f".format(Locale.US, qSigma)} rad/√s", color = LabColors.Gyro, fontSize = 11.5.sp, fontFamily = FontFamily.Monospace)
+                                        }
+                                        Slider(
+                                            value = qLogSlider,
+                                            onValueChange = { qLogSlider = it },
+                                            valueRange = -2.3f..-0.6f,
+                                            colors = SliderDefaults.colors(thumbColor = LabColors.Gyro, activeTrackColor = LabColors.Gyro)
+                                        )
+                                    }
+
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text("Measurement Noise R (σ_meas)", color = LabColors.TextSecondary, fontSize = 11.5.sp)
+                                            Text("${"%.3f".format(Locale.US, rSigma)}", color = LabColors.Accel, fontSize = 11.5.sp, fontFamily = FontFamily.Monospace)
+                                        }
+                                        Slider(
+                                            value = rLogSlider,
+                                            onValueChange = { rLogSlider = it },
+                                            valueRange = -1.7f..-0.1f,
+                                            colors = SliderDefaults.colors(thumbColor = LabColors.Accel, activeTrackColor = LabColors.Accel)
+                                        )
+                                    }
+
+                                    OutlinedButton(
+                                        onClick = { resetAllFilters() },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Text("Reset ES-EKF State & Covariance P", fontSize = 12.sp, color = LabColors.Accent)
                                     }
                                 }
                             }
 
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                StatReadout("Split Angle", "${"%.2f".format(splitDeg)}°", if (splitDeg > 8.0) LabColors.Accel else LabColors.Success)
-                                StatReadout("Accel Innov", "${"%.3f".format(labState.accelInnov)}", LabColors.Gyro)
-                                StatReadout("Mag Innov", "${"%.3f".format(labState.magInnov)}", LabColors.Mag)
-                            }
-
-                            // Online Gyro Bias Estimation Readout
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .background(LabColors.Background, RoundedCornerShape(10.dp))
-                                    .border(1.dp, LabColors.Border, RoundedCornerShape(10.dp))
-                                    .padding(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Text(
-                                    text = if (injectBias) "Injected Synthetic Bias = (+0.150, −0.100, +0.120) rad/s" else "Online Bias Estimates (rad/s)",
-                                    color = if (injectBias) LabColors.Danger else LabColors.Accent,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = "ES-EKF b̂_g = (${"%+.3f".format(labState.ekfBias.x)}, ${"%+.3f".format(labState.ekfBias.y)}, ${"%+.3f".format(labState.ekfBias.z)})",
-                                    color = LabColors.Accent,
-                                    fontSize = 11.sp,
-                                    fontFamily = FontFamily.Monospace
-                                )
-                                Text(
-                                    text = "Mahony b̂_g = (${"%+.3f".format(labState.mahonyBias.x)}, ${"%+.3f".format(labState.mahonyBias.y)}, ${"%+.3f".format(labState.mahonyBias.z)})",
-                                    color = LabColors.Accel,
-                                    fontSize = 11.sp,
-                                    fontFamily = FontFamily.Monospace
-                                )
-                            }
-
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(
-                                    onClick = { injectBias = !injectBias },
-                                    modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(10.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = if (injectBias) LabColors.Danger else LabColors.SurfaceVariant,
-                                        contentColor = LabColors.TextPrimary
-                                    )
-                                ) {
-                                    Text(
-                                        text = if (injectBias) "Stop Fake Bias" else "Inject +0.15 Bias",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
-                                OutlinedButton(onClick = { resetAllFilters() }, shape = RoundedCornerShape(10.dp)) {
-                                    Text("Reset", fontSize = 12.sp, color = LabColors.Accent)
-                                }
-                            }
-                        } else {
-                            // Tab 3: Q/R Tuning & Observability
-                            val roll3 = labState.sigmasDeg.x * 3.0
-                            val pitch3 = labState.sigmasDeg.y * 3.0
-                            val yaw3 = labState.sigmasDeg.z * 3.0
-
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                StatReadout("Roll 3σ", "${"%.1f".format(roll3)}°", LabColors.Success)
-                                StatReadout("Pitch 3σ", "${"%.1f".format(pitch3)}°", LabColors.Success)
-                                StatReadout(
-                                    "Yaw 3σ",
-                                    "${"%.1f".format(yaw3)}°",
-                                    if (!magEnabled && yaw3 > 12.0) LabColors.Danger else LabColors.Accel
-                                )
-                            }
-
-                            // Observability & Shock Gate Switches
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .background(LabColors.Background, RoundedCornerShape(10.dp))
-                                    .border(1.dp, LabColors.Border, RoundedCornerShape(10.dp))
-                                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("Magnetometer Updates", color = LabColors.TextPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-                                    Text(
-                                        text = if (magEnabled) "Anchors yaw — all 3 axes observable" else "OFF: watch Yaw 3σ fan out unbounded!",
-                                        color = if (magEnabled) LabColors.TextSecondary else LabColors.Danger,
-                                        fontSize = 11.sp
-                                    )
-                                }
-                                Switch(
-                                    checked = magEnabled,
-                                    onCheckedChange = { magEnabled = it },
-                                    colors = SwitchDefaults.colors(checkedTrackColor = LabColors.Accent)
-                                )
-                            }
-
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .background(LabColors.Background, RoundedCornerShape(10.dp))
-                                    .border(1.dp, LabColors.Border, RoundedCornerShape(10.dp))
-                                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("Accel Linear-Shock Gate", color = LabColors.TextPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-                                    Text("Rejects accel update when |‖f‖ − g| > 1.8 m/s²", color = LabColors.TextSecondary, fontSize = 11.sp)
-                                }
-                                Switch(
-                                    checked = accelGateEnabled,
-                                    onCheckedChange = { accelGateEnabled = it },
-                                    colors = SwitchDefaults.colors(checkedTrackColor = LabColors.Success)
-                                )
-                            }
-
-                            // Q and R noise sliders
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("Process Noise Q (σ_g)", color = LabColors.TextSecondary, fontSize = 11.5.sp)
-                                    Text("${"%.3f".format(qSigma)} rad/√s", color = LabColors.Gyro, fontSize = 11.5.sp, fontFamily = FontFamily.Monospace)
-                                }
-                                Slider(
-                                    value = qLogSlider,
-                                    onValueChange = { qLogSlider = it },
-                                    valueRange = -2.3f..-0.6f,
-                                    colors = SliderDefaults.colors(thumbColor = LabColors.Gyro, activeTrackColor = LabColors.Gyro)
-                                )
-                            }
-
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("Measurement Noise R (σ_meas)", color = LabColors.TextSecondary, fontSize = 11.5.sp)
-                                    Text("${"%.3f".format(rSigma)}", color = LabColors.Accel, fontSize = 11.5.sp, fontFamily = FontFamily.Monospace)
-                                }
-                                Slider(
-                                    value = rLogSlider,
-                                    onValueChange = { rLogSlider = it },
-                                    valueRange = -1.7f..-0.1f,
-                                    colors = SliderDefaults.colors(thumbColor = LabColors.Accel, activeTrackColor = LabColors.Accel)
-                                )
-                            }
-
-                            OutlinedButton(
-                                onClick = { resetAllFilters() },
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(10.dp)
-                            ) {
-                                Text("Reset ES-EKF State & Covariance P", fontSize = 12.sp, color = LabColors.Accent)
-                            }
+                            Spacer(modifier = Modifier.height(14.dp))
                         }
                     }
-
-                    Spacer(modifier = Modifier.height(14.dp))
                 }
             }
         }

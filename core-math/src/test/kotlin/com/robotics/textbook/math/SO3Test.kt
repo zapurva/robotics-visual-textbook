@@ -70,4 +70,62 @@ class SO3Test {
         assertEquals(pitch, euler.pitch, 1e-12)
         assertEquals(yaw, euler.yaw, 1e-12)
     }
+
+    @Test
+    fun expLogAndJacobiansRetainFullDoublePrecisionAcrossSmallAnglesAndPi() {
+        val axis = Vec3(0.35, -0.72, 0.59).normalized()
+        val angles = doubleArrayOf(
+            0.0,
+            1e-9,
+            1e-7,
+            1.5e-6,
+            1e-5,
+            1e-4,
+            1e-2,
+            0.05,
+            1.0,
+            PI - 1e-4,
+            PI - 1e-6,
+            PI - 1e-8,
+            PI
+        )
+        for (theta in angles) {
+            val phi = axis * theta
+            val recovered = SO3.exp(phi).log()
+            if (theta < PI) {
+                assertEquals("SO3.log() mismatch at theta=$theta", 0.0, (recovered - phi).norm(), 1e-12)
+            } else {
+                // At exact pi, +pi*u and -pi*u represent the same SO(3) rotation
+                val rDiff = (SO3.exp(recovered).matrix - SO3.exp(phi).matrix).frobeniusNormSq()
+                assertEquals("SO3.log() at pi mismatch", 0.0, rDiff, 1e-13)
+                assertEquals(PI, recovered.norm(), 1e-13)
+            }
+
+            val jr = SO3.rightJacobian(phi)
+            val jrInv = SO3.rightJacobianInv(phi)
+            assertEquals("Jr * Jr^-1 != I at theta=$theta", 0.0, (jr * jrInv - Mat3.IDENTITY).frobeniusNormSq(), 1e-13)
+            assertEquals("Jl(phi) != Jr(-phi) at theta=$theta", 0.0, (SO3.leftJacobian(phi) - SO3.rightJacobian(-phi)).frobeniusNormSq(), 1e-15)
+        }
+    }
+
+    @Test
+    fun adjointReorthogonalizeAndGimbalLockEulerInvariantsHold() {
+        val r = SO3.exp(Vec3(0.5, -0.9, 0.4))
+        val v = Vec3(1.3, -0.7, 2.1)
+        val lhs = r.matrix * v.hat() * r.matrix.transpose()
+        val rhs = (r.adjoint() * v).hat()
+        assertEquals(0.0, (lhs - rhs).frobeniusNormSq(), 1e-13)
+
+        val drifted = SO3(r.matrix + Mat3(1e-4, -2e-4, 1e-4, 2e-4, -1e-4, 0.0, -1e-4, 1e-4, 2e-4))
+        val clean = drifted.reorthogonalize()
+        assertEquals(0.0, (clean.matrix.transpose() * clean.matrix - Mat3.IDENTITY).frobeniusNormSq(), 1e-14)
+        assertEquals(1.0, clean.matrix.det(), 1e-14)
+
+        for (pitch in doubleArrayOf(PI * 0.5, -PI * 0.5)) {
+            val rLock = SO3.fromEulerZYX(roll = 0.4, pitch = pitch, yaw = -0.7)
+            val e = rLock.toEulerZYX()
+            val rBack = SO3.fromEulerZYX(e.roll, e.pitch, e.yaw)
+            assertEquals(0.0, (rLock.matrix - rBack.matrix).frobeniusNormSq(), 1e-12)
+        }
+    }
 }

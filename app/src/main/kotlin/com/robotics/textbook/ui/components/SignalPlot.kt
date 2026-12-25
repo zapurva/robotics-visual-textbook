@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -28,6 +29,7 @@ import androidx.compose.ui.unit.sp
 import com.robotics.textbook.math.Vec3
 import com.robotics.textbook.ui.theme.LabColors
 import kotlin.math.abs
+import java.util.Locale
 
 /**
  * Reusable real-time 3-axis (X/Y/Z) oscilloscope plot rendered on Compose Canvas.
@@ -39,7 +41,25 @@ fun SignalPlot(
     unit: String,
     modifier: Modifier = Modifier
 ) {
-    val shape = RoundedCornerShape(12.dp)
+    val shape = remember { RoundedCornerShape(12.dp) }
+    val traceStroke = remember { Stroke(width = 2.6f) }
+    val pathX = remember { Path() }
+    val pathY = remember { Path() }
+    val pathZ = remember { Path() }
+
+    val finitePeak = remember(samples) {
+        var peak = 0.0
+        for (v in samples) {
+            if (v.x.isFinite()) peak = maxOf(peak, abs(v.x))
+            if (v.y.isFinite()) peak = maxOf(peak, abs(v.y))
+            if (v.z.isFinite()) peak = maxOf(peak, abs(v.z))
+        }
+        peak
+    }
+    val safeLimit = if (yLimit.isFinite() && yLimit > 0f) yLimit.toDouble() else 1.0
+    val maxAbs = maxOf(safeLimit, finitePeak).toFloat().coerceAtLeast(1e-3f)
+    val scaleLabel = if (maxAbs < 10f) "±${"%.1f".format(Locale.US, maxAbs)} $unit" else "±${"%.0f".format(Locale.US, maxAbs)} $unit"
+
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -53,8 +73,10 @@ fun SignalPlot(
             val w = size.width
             val h = size.height
             val midY = h * 0.5f
+            val halfSpan = h * 0.44f
+            val halfGridOffset = halfSpan * 0.5f // true ±50% of maxAbs
 
-            // Horizontal zero & +/- 50% gridlines
+            // Horizontal zero & true +/- 50% gridlines
             drawLine(
                 color = LabColors.Border,
                 start = Offset(0f, midY),
@@ -63,43 +85,53 @@ fun SignalPlot(
             )
             drawLine(
                 color = LabColors.Border.copy(alpha = 0.45f),
-                start = Offset(0f, h * 0.25f),
-                end = Offset(w, h * 0.25f),
+                start = Offset(0f, midY - halfGridOffset),
+                end = Offset(w, midY - halfGridOffset),
                 strokeWidth = 1f
             )
             drawLine(
                 color = LabColors.Border.copy(alpha = 0.45f),
-                start = Offset(0f, h * 0.75f),
-                end = Offset(w, h * 0.75f),
+                start = Offset(0f, midY + halfGridOffset),
+                end = Offset(w, midY + halfGridOffset),
                 strokeWidth = 1f
             )
 
             if (samples.size < 2) return@Canvas
 
-            val maxAbs = maxOf(
-                yLimit.toDouble(),
-                samples.maxOf { maxOf(abs(it.x), abs(it.y), abs(it.z)) }
-            ).toFloat().coerceAtLeast(1e-3f)
-
             val stepX = w / (samples.size - 1).coerceAtLeast(1)
 
-            fun drawChannel(selector: (Vec3) -> Double, color: Color) {
-                val path = Path()
+            fun drawChannel(path: Path, selector: (Vec3) -> Double, color: Color) {
+                path.reset()
+                var started = false
+                var segments = 0
                 samples.forEachIndexed { idx, v ->
-                    val x = idx * stepX
-                    val norm = (selector(v).toFloat() / maxAbs).coerceIn(-1f, 1f)
-                    val y = midY - norm * (h * 0.44f)
-                    if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                    val raw = selector(v)
+                    if (raw.isFinite()) {
+                        val x = idx * stepX
+                        val norm = (raw.toFloat() / maxAbs).coerceIn(-1f, 1f)
+                        val y = midY - norm * halfSpan
+                        if (!started) {
+                            path.moveTo(x, y)
+                            started = true
+                        } else {
+                            path.lineTo(x, y)
+                            segments++
+                        }
+                    } else {
+                        started = false
+                    }
                 }
-                drawPath(path = path, color = color, style = Stroke(width = 2.6f))
+                if (segments > 0) {
+                    drawPath(path = path, color = color, style = traceStroke)
+                }
             }
 
-            drawChannel({ it.x }, LabColors.AxisX)
-            drawChannel({ it.y }, LabColors.AxisY)
-            drawChannel({ it.z }, LabColors.AxisZ)
+            drawChannel(pathX, { it.x }, LabColors.AxisX)
+            drawChannel(pathY, { it.y }, LabColors.AxisY)
+            drawChannel(pathZ, { it.z }, LabColors.AxisZ)
         }
 
-        // Top-left scale & legend overlay
+        // Top-left dynamic scale & legend overlay
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -107,7 +139,7 @@ fun SignalPlot(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = "±${"%.0f".format(yLimit)} $unit",
+                text = scaleLabel,
                 color = LabColors.TextSecondary,
                 fontSize = 10.sp,
                 fontFamily = FontFamily.Monospace

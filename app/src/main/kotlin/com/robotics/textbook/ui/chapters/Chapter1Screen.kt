@@ -19,7 +19,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -36,6 +35,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,6 +59,8 @@ import com.robotics.textbook.ui.components.SensorAvailabilityBanner
 import com.robotics.textbook.ui.components.SignalPlot
 import com.robotics.textbook.ui.components.TextbookReaderView
 import com.robotics.textbook.ui.theme.LabColors
+import com.robotics.textbook.ui.theme.LabIcons
+import java.util.Locale
 
 private enum class Chapter1Tab(val label: String) {
     READ("Read"),
@@ -72,19 +74,25 @@ private enum class PlotChannel { ACCEL, GYRO, MAG }
 @Composable
 fun Chapter1Screen(onBack: () -> Unit) {
     val context = LocalContext.current
-    val sensorHub = remember { ImuSensorHub(context, recordHistory = true) }
+    val sensorHub = remember {
+        ImuSensorHub(
+            context = context,
+            recordHistory = true,
+            emitIntervalNs = ImuSensorHub.PLOT_EMIT_INTERVAL_NS
+        )
+    }
     val renderer = remember { GlSceneRenderer() }
 
     val snapshot by sensorHub.snapshot.collectAsState()
 
-    var activeTab by remember { mutableStateOf(Chapter1Tab.READ) }
+    var activeTab by rememberSaveable { mutableStateOf(Chapter1Tab.READ) }
     var paused by remember { mutableStateOf(false) }
-    var frameMode by remember { mutableStateOf(FrameMode.BODY) }
-    var showAccel by remember { mutableStateOf(true) }
-    var showGyro by remember { mutableStateOf(true) }
-    var showMag by remember { mutableStateOf(true) }
-    var showSphere by remember { mutableStateOf(true) }
-    var selectedPlot by remember { mutableStateOf(PlotChannel.ACCEL) }
+    var frameMode by rememberSaveable { mutableStateOf(FrameMode.BODY) }
+    var showAccel by rememberSaveable { mutableStateOf(true) }
+    var showGyro by rememberSaveable { mutableStateOf(true) }
+    var showMag by rememberSaveable { mutableStateOf(true) }
+    var showSphere by rememberSaveable { mutableStateOf(true) }
+    var selectedPlot by rememberSaveable { mutableStateOf(PlotChannel.ACCEL) }
 
     // Stream sensors only while in the interactive 3D Lab tab AND lifecycle is RESUMED
     BindSensorHubToLifecycle(
@@ -136,7 +144,7 @@ fun Chapter1Screen(onBack: () -> Unit) {
                             sensorHub.paused = paused
                         }) {
                             Icon(
-                                if (paused) Icons.Default.PlayArrow else Icons.Default.Pause,
+                                if (paused) Icons.Default.PlayArrow else LabIcons.Pause,
                                 contentDescription = if (paused) "Resume" else "Pause",
                                 tint = if (paused) LabColors.Accel else LabColors.TextPrimary
                             )
@@ -180,20 +188,26 @@ fun Chapter1Screen(onBack: () -> Unit) {
                             .clip(RoundedCornerShape(7.dp))
                             .background(if (selected) LabColors.Accent else Color.Transparent)
                             .clickable { activeTab = tab }
-                            .padding(vertical = 8.dp),
+                            .padding(horizontal = 6.dp, vertical = 10.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = tab.label,
                             color = if (selected) LabColors.Background else LabColors.TextSecondary,
                             fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                         )
                     }
                 }
             }
 
-            if (activeTab == Chapter1Tab.READ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
                 TextbookReaderView(
                     chapter = CHAPTER_1_TEXTBOOK,
                     onOpenLab = { key ->
@@ -214,125 +228,135 @@ fun Chapter1Screen(onBack: () -> Unit) {
                         }
                         activeTab = Chapter1Tab.LAB
                     },
-                    modifier = Modifier.weight(1f)
+                    visible = activeTab == Chapter1Tab.READ,
+                    modifier = Modifier.fillMaxSize()
                 )
-            } else {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    val missingSensors = buildList {
-                        if (!sensorHub.hasAccel) add("Accelerometer")
-                        if (!sensorHub.hasGyro) add("Gyroscope")
-                        if (!sensorHub.hasMag) add("Magnetometer")
-                    }
-                    if (missingSensors.isNotEmpty()) {
-                        SensorAvailabilityBanner(
-                            message = "Hardware unavailable on this device: ${missingSensors.joinToString(", ")}"
-                        )
-                    }
 
-                    // 3D OpenGL ES 3.0 Viewport with HUD overlay
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(300.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .border(1.dp, LabColors.Border, RoundedCornerShape(16.dp))
-                    ) {
-                        Viewport3D(
-                            sceneState = sceneState,
-                            renderer = renderer,
-                            modifier = Modifier.fillMaxSize()
-                        )
-
-                        Row(
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .padding(10.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(LabColors.Surface.copy(alpha = 0.85f))
-                                .border(1.dp, LabColors.Border, RoundedCornerShape(10.dp))
-                                .padding(3.dp),
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            ModePill("Body {B}", frameMode == FrameMode.BODY) { frameMode = FrameMode.BODY }
-                            ModePill("World {W}", frameMode == FrameMode.WORLD) { frameMode = FrameMode.WORLD }
-                        }
-
-                        Row(
-                            modifier = Modifier
-                                .align(Alignment.BottomStart)
-                                .padding(10.dp)
-                                .background(LabColors.Background.copy(alpha = 0.72f), RoundedCornerShape(8.dp))
-                                .padding(horizontal = 8.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text("+X", color = LabColors.AxisX, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                            Text("+Y", color = LabColors.AxisY, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                            Text("+Z", color = LabColors.AxisZ, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                            if (showAccel) Text("f(g)", color = LabColors.Accel, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                            if (showGyro) Text("ω", color = LabColors.Gyro, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                            if (showMag) Text("B", color = LabColors.Mag, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-
-                    // Vector Visibility Toggle Chips
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        VectorChip("Accel f", showAccel, LabColors.Accel) { showAccel = !showAccel }
-                        VectorChip("Gyro ω", showGyro, LabColors.Gyro) { showGyro = !showGyro }
-                        VectorChip("Mag B", showMag, LabColors.Mag) { showMag = !showMag }
-                        VectorChip("S² Sphere", showSphere, LabColors.Accent) { showSphere = !showSphere }
-                    }
-
-                    // Live Signal Selector + LaTeX Equation + Readout + Oscilloscope
+                if (activeTab == Chapter1Tab.LAB) {
                     Column(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .background(LabColors.Surface, RoundedCornerShape(14.dp))
-                            .border(1.dp, LabColors.Border, RoundedCornerShape(14.dp))
-                            .padding(12.dp),
+                            .fillMaxSize()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        val missingSensors = buildList {
+                            if (!sensorHub.hasAccel) add("Accelerometer")
+                            if (!sensorHub.hasGyro) add("Gyroscope")
+                            if (!sensorHub.hasMag) add("Magnetometer")
+                        }
+                        if (missingSensors.isNotEmpty()) {
+                            SensorAvailabilityBanner(
+                                message = "Hardware unavailable on this device: ${missingSensors.joinToString(", ")}"
+                            )
+                        }
+
+                        // Pinned 3D OpenGL ES 3.0 Viewport (kept outside verticalScroll so SurfaceView never clips)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(260.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .border(1.dp, LabColors.Border, RoundedCornerShape(16.dp))
                         ) {
-                            ChannelTab("Accel (m/s²)", selectedPlot == PlotChannel.ACCEL, LabColors.Accel, Modifier.weight(1f)) {
-                                selectedPlot = PlotChannel.ACCEL
+                            Viewport3D(
+                                sceneState = sceneState,
+                                renderer = renderer,
+                                modifier = Modifier.fillMaxSize()
+                            )
+
+                            Row(
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(10.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(LabColors.Surface.copy(alpha = 0.85f))
+                                    .border(1.dp, LabColors.Border, RoundedCornerShape(10.dp))
+                                    .padding(3.dp),
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                ModePill("Body {B}", frameMode == FrameMode.BODY) { frameMode = FrameMode.BODY }
+                                ModePill("World {W}", frameMode == FrameMode.WORLD) { frameMode = FrameMode.WORLD }
                             }
-                            ChannelTab("Gyro (rad/s)", selectedPlot == PlotChannel.GYRO, LabColors.Gyro, Modifier.weight(1f)) {
-                                selectedPlot = PlotChannel.GYRO
-                            }
-                            ChannelTab("Mag (μT)", selectedPlot == PlotChannel.MAG, LabColors.Mag, Modifier.weight(1f)) {
-                                selectedPlot = PlotChannel.MAG
+
+                            Row(
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .padding(10.dp)
+                                    .background(LabColors.Background.copy(alpha = 0.72f), RoundedCornerShape(8.dp))
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text("+X", color = LabColors.AxisX, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                Text("+Y", color = LabColors.AxisY, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                Text("+Z", color = LabColors.AxisZ, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                if (showAccel) Text("f(g)", color = LabColors.Accel, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                if (showGyro) Text("ω", color = LabColors.Gyro, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                if (showMag) Text("B", color = LabColors.Mag, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                             }
                         }
 
-                        val (vec, hz, history, yLim, unit) = when (selectedPlot) {
-                            PlotChannel.ACCEL -> PlotDisplay(snapshot.accel, snapshot.accelHz, snapshot.accelHistory, 20f, "m/s²")
-                            PlotChannel.GYRO -> PlotDisplay(snapshot.gyro, snapshot.gyroHz, snapshot.gyroHistory, 6f, "rad/s")
-                            PlotChannel.MAG -> PlotDisplay(snapshot.mag, snapshot.magHz, snapshot.magHistory, 80f, "μT")
-                        }
+                        // Scrollable controls, equation, readout & oscilloscope beneath the pinned 3D viewport
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            // Vector Visibility Toggle Chips
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                VectorChip("Accel f", showAccel, LabColors.Accel) { showAccel = !showAccel }
+                                VectorChip("Gyro ω", showGyro, LabColors.Gyro) { showGyro = !showGyro }
+                                VectorChip("Mag B", showMag, LabColors.Mag) { showMag = !showMag }
+                                VectorChip("S² Sphere", showSphere, LabColors.Accent) { showSphere = !showSphere }
+                            }
 
-                        val (activeLatex, activeHex) = when (selectedPlot) {
-                            PlotChannel.ACCEL -> """\mathbf{f}_B = R_{WB}^\top(\mathbf{a}_W - \mathbf{g}_W)""" to "#FBBF24"
-                            PlotChannel.GYRO -> """\dot{R}_{WB} = R_{WB}\,[\boldsymbol{\omega}_B]_\times, \quad \boldsymbol{\omega}_B \in \mathbb{R}^3""" to "#22D3EE"
-                            PlotChannel.MAG -> """\mathbf{B}_B = \mathbf{S}_{\text{soft}}\,R_{WB}^\top \mathbf{B}_W + \mathbf{b}_{\text{hard}}""" to "#C084FC"
-                        }
+                            // Live Signal Selector + LaTeX Equation + Readout + Oscilloscope
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(LabColors.Surface, RoundedCornerShape(14.dp))
+                                    .border(1.dp, LabColors.Border, RoundedCornerShape(14.dp))
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    ChannelTab("Accel (m/s²)", selectedPlot == PlotChannel.ACCEL, LabColors.Accel, Modifier.weight(1f)) {
+                                        selectedPlot = PlotChannel.ACCEL
+                                    }
+                                    ChannelTab("Gyro (rad/s)", selectedPlot == PlotChannel.GYRO, LabColors.Gyro, Modifier.weight(1f)) {
+                                        selectedPlot = PlotChannel.GYRO
+                                    }
+                                    ChannelTab("Mag (μT)", selectedPlot == PlotChannel.MAG, LabColors.Mag, Modifier.weight(1f)) {
+                                        selectedPlot = PlotChannel.MAG
+                                    }
+                                }
 
-                        LatexFormulaCard(latex = activeLatex, accentHex = activeHex)
-                        VectorReadoutRow(vec = vec, hz = hz, unit = unit)
-                        SignalPlot(samples = history, yLimit = yLim, unit = unit)
+                                val (vec, hz, history, yLim, unit) = when (selectedPlot) {
+                                    PlotChannel.ACCEL -> PlotDisplay(snapshot.accel, snapshot.accelHz, snapshot.accelHistory, 20f, "m/s²")
+                                    PlotChannel.GYRO -> PlotDisplay(snapshot.gyro, snapshot.gyroHz, snapshot.gyroHistory, 6f, "rad/s")
+                                    PlotChannel.MAG -> PlotDisplay(snapshot.mag, snapshot.magHz, snapshot.magHistory, 80f, "μT")
+                                }
+
+                                val (activeLatex, activeHex) = when (selectedPlot) {
+                                    PlotChannel.ACCEL -> """\mathbf{f}_B = R_{WB}^\top(\mathbf{a}_W - \mathbf{g}_W)""" to "#FBBF24"
+                                    PlotChannel.GYRO -> """\dot{R}_{WB} = R_{WB}\,[\boldsymbol{\omega}_B]_\times, \quad \boldsymbol{\omega}_B \in \mathbb{R}^3""" to "#22D3EE"
+                                    PlotChannel.MAG -> """\mathbf{B}_B = \mathbf{S}_{\text{soft}}\,R_{WB}^\top \mathbf{B}_W + \mathbf{b}_{\text{hard}}""" to "#C084FC"
+                                }
+
+                                LatexFormulaCard(latex = activeLatex, accentHex = activeHex)
+                                VectorReadoutRow(vec = vec, hz = hz, unit = unit)
+                                SignalPlot(samples = history, yLimit = yLim, unit = unit)
+                            }
+
+                            Spacer(modifier = Modifier.height(12.dp))
+                        }
                     }
-
-                    Spacer(modifier = Modifier.height(12.dp))
                 }
             }
         }
@@ -410,11 +434,11 @@ private fun VectorReadoutRow(vec: Vec3, hz: Double, unit: String) {
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        StatCell("X", "%+.2f".format(vec.x), LabColors.AxisX)
-        StatCell("Y", "%+.2f".format(vec.y), LabColors.AxisY)
-        StatCell("Z", "%+.2f".format(vec.z), LabColors.AxisZ)
-        StatCell("‖v‖", "%.2f".format(vec.norm()), LabColors.TextPrimary)
-        StatCell("Rate", "${"%.0f".format(hz)} Hz", LabColors.TextSecondary)
+        StatCell("X", "%+.2f".format(Locale.US, vec.x), LabColors.AxisX)
+        StatCell("Y", "%+.2f".format(Locale.US, vec.y), LabColors.AxisY)
+        StatCell("Z", "%+.2f".format(Locale.US, vec.z), LabColors.AxisZ)
+        StatCell("‖v‖", "%.2f".format(Locale.US, vec.norm()), LabColors.TextPrimary)
+        StatCell("Rate", "${"%.0f".format(Locale.US, hz)} Hz", LabColors.TextSecondary)
     }
 }
 
