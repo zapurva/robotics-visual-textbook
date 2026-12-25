@@ -16,8 +16,12 @@ An interactive, ground-up Android visual textbook for robotics covering **IMUs, 
 4. **Chapter 4 — Static Attitude Determination:** Black's TRIAD (Gravity vs. Mag primary), Markley's Wahba SVD with live weight slider, and Static vs. Pure Gyro disturbance lab.
 5. **Chapter 5 — Filtering on Manifolds:** Mahony nonlinear complementary filter & Joan Solà's 6-DOF Error-State EKF (`ES-EKF` on $SO(3)\times\mathbb{R}^3$), online gyro-bias estimation, live $Q/R$ sliders, accel shock gating, and 3D $3\sigma$ spherical uncertainty cones demonstrating yaw unobservability.
 
-### Track 2 — Camera2, Projective Geometry & Multi-View Vision *(Planned)*
-- Pinhole intrinsics $K$, lens distortion, planar homographies, Zhang's camera calibration, epipolar geometry ($E, F$), and Visual-Inertial fusion.
+### Track 2 — Camera2, Projective Geometry & Multi-View Vision *(In Progress — v0.6.0)*
+6. **Chapter 6 — Pinhole Camera, $SE(3)$ & Lens Distortion** *(Live in v0.6.0)*: 6-DOF rigid poses $SE(3)$ & twists $\mathfrak{se}(3)$, pinhole projection $P = K[R\mid\mathbf{t}]$, Brown–Conrady radial/tangential distortion with 2D Newton undistortion, interactive 2D distortion grid & 3D OpenGL frustum sandbox, and live Camera2 lab (manual focus lock, OIS toggle, and tap-to-unproject 3D rays).
+7. **Chapter 7 — Planar Homographies & Normalized DLT** *(Planned)*
+8. **Chapter 8 — Camera Calibration (Zhang's Method)** *(Planned)*
+9. **Chapter 9 — Epipolar Geometry ($E, F$) & Triangulation** *(Planned)*
+10. **Chapter 10 — Visual-Inertial Fusion & Nonlinear Optimization on $SE(3)$** *(Planned)*
 
 ## Installing on Your Android Phone (No PC Needed)
 

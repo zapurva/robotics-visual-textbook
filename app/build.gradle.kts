@@ -14,8 +14,8 @@ android {
         applicationId = "com.robotics.textbook"
         minSdk = 29
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.5.0"
+        versionCode = 8
+        versionName = "0.6.0"
     }
 
     buildTypes {

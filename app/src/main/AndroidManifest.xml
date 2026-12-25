@@ -3,6 +3,12 @@
 
     <!-- Allows >200 Hz IMU sampling on Android 12+ (normal install-time permission) -->
     <uses-permission android:name="android.permission.HIGH_SAMPLING_RATE_SENSORS" />
+    <!-- Camera2 live capture & manual lens controls for Track 2 -->
+    <uses-permission android:name="android.permission.CAMERA" />
+
+    <uses-feature
+        android:name="android.hardware.camera"
+        android:required="false" />
 
     <uses-feature
         android:glEsVersion="0x00030000"
