@@ -218,6 +218,9 @@ value class SO3(val matrix: Mat3) {
             return Mat3.IDENTITY + hat * 0.5 + hatSq * b
         }
 
+        /** Inverse left Jacobian Jl^-1(phi) = Jr^-1(-phi). */
+        fun leftJacobianInv(phi: Vec3): Mat3 = rightJacobianInv(-phi)
+
         /** Construct rotation R = Rz(yaw) * Ry(pitch) * Rx(roll). */
         fun fromEulerZYX(roll: Double, pitch: Double, yaw: Double): SO3 {
             val cr = cos(roll)

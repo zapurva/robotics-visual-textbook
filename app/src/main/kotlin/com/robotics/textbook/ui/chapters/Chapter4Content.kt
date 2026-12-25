@@ -53,6 +53,60 @@ Using Gram–Schmidt via cross products, we build an identical right-handed orth
             latex = """\mathbf{t}_1 = \hat{\mathbf{v}}_1, \qquad \mathbf{t}_2 = \frac{\hat{\mathbf{v}}_1 \times \hat{\mathbf{v}}_2}{\|\hat{\mathbf{v}}_1 \times \hat{\mathbf{v}}_2\|}, \qquad \mathbf{t}_3 = \mathbf{t}_1 \times \mathbf{t}_2, \qquad R_{\text{TRIAD}} = T_W T_B^\top""",
             caption = """TRIAD constructs right-handed frames \(T_W = [\mathbf{t}_{1,W}, \mathbf{t}_{2,W}, \mathbf{t}_{3,W}]\) and \(T_B = [\mathbf{t}_{1,B}, \mathbf{t}_{2,B}, \mathbf{t}_{3,B}]\) and maps one directly onto the other."""
         ),
+        TextbookBlock.Diagram(
+            svg = """
+                <svg viewBox="0 0 600 240" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system, Roboto, sans-serif">
+                  <defs>
+                    <marker id="c4-aa" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#FBBF24"/></marker>
+                    <marker id="c4-am" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#C084FC"/></marker>
+                    <marker id="c4-ax" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#F43F5E"/></marker>
+                    <marker id="c4-ay" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#22C55E"/></marker>
+                    <marker id="c4-az" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#38BDF8"/></marker>
+                  </defs>
+                  <rect x="0" y="0" width="600" height="240" rx="10" fill="#0B101B"/>
+                  <!-- Panel 1: Geomagnetic Dip Angle I in ENU -->
+                  <rect x="10" y="10" width="275" height="220" rx="8" fill="#131B2E" stroke="#283550"/>
+                  <text x="22" y="29" fill="#C084FC" font-size="11" font-weight="700" letter-spacing="0.8">WORLD ENU &amp; DIP ANGLE I</text>
+                  <!-- Horizon line -->
+                  <line x1="34" y1="132" x2="262" y2="132" stroke="#475569" stroke-width="1.3" stroke-dasharray="4 3"/>
+                  <text x="224" y="125" fill="#22C55E" font-size="10.5" font-weight="700">+N (+Y)</text>
+                  <!-- Gravity specific force +Z -->
+                  <line x1="108" y1="132" x2="108" y2="54" stroke="#FBBF24" stroke-width="2.6" marker-end="url(#c4-aa)"/>
+                  <text x="116" y="64" fill="#FBBF24" font-size="11" font-weight="700">r̂_a = [0, 0, 1]ᵀ</text>
+                  <text x="116" y="78" fill="#94A3B8" font-size="9.5">(+Up / Specific Force)</text>
+                  <!-- Magnetic reference vector dipping by I -->
+                  <line x1="108" y1="132" x2="210" y2="188" stroke="#C084FC" stroke-width="2.6" marker-end="url(#c4-am)"/>
+                  <text x="148" y="205" fill="#C084FC" font-size="10.5" font-weight="700">r̂_m = [0, cos I, −sin I]ᵀ</text>
+                  <!-- Dip angle arc -->
+                  <path d="M 156 132 A 48 48 0 0 1 150 155" fill="none" stroke="#38BDF8" stroke-width="2"/>
+                  <text x="163" y="150" fill="#38BDF8" font-size="11.5" font-weight="700">I</text>
+                  <!-- 90+I compatibility note -->
+                  <text x="22" y="220" fill="#94A3B8" font-size="10">r̂_a · r̂_m = b̂_a · b̂_m = −sin I</text>
+
+                  <!-- Panel 2: TRIAD Gram-Schmidt Orthogonalization -->
+                  <rect x="295" y="10" width="295" height="220" rx="8" fill="#131B2E" stroke="#283550"/>
+                  <text x="307" y="29" fill="#38BDF8" font-size="11" font-weight="700" letter-spacing="0.8">TRIAD ORTHONORMAL BASIS</text>
+                  <!-- Raw secondary vector v2 (non-orthogonal) -->
+                  <line x1="418" y1="158" x2="522" y2="178" stroke="#C084FC" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#c4-am)"/>
+                  <text x="526" y="182" fill="#C084FC" font-size="10.5">v̂₂ (Mag)</text>
+                  <!-- t1 = v1 (Primary Anchor) -->
+                  <line x1="418" y1="158" x2="418" y2="62" stroke="#FBBF24" stroke-width="2.8" marker-end="url(#c4-aa)"/>
+                  <text x="426" y="68" fill="#FBBF24" font-size="11" font-weight="700">t₁ = v̂₁ (Anchor)</text>
+                  <!-- t2 = (v1 x v2) / ||...|| -->
+                  <line x1="418" y1="158" x2="342" y2="188" stroke="#F43F5E" stroke-width="2.5" marker-end="url(#c4-ax)"/>
+                  <text x="306" y="198" fill="#F43F5E" font-size="10.5" font-weight="700">t₂ ∝ v̂₁ × v̂₂</text>
+                  <!-- t3 = t1 x t2 (horizontal projection) -->
+                  <line x1="418" y1="158" x2="526" y2="130" stroke="#22C55E" stroke-width="2.5" marker-end="url(#c4-ay)"/>
+                  <text x="492" y="122" fill="#22C55E" font-size="10.5" font-weight="700">t₃ = t₁ × t₂</text>
+                  <!-- Right angle box between t1 and t3 -->
+                  <path d="M 418 142 L 432 138 L 432 154" fill="none" stroke="#94A3B8" stroke-width="1.2"/>
+                  <!-- Mapping formula -->
+                  <rect x="312" y="203" width="262" height="20" rx="4" fill="#0B101B" stroke="#283550"/>
+                  <text x="443" y="217" fill="#38BDF8" font-size="10.5" font-weight="700" text-anchor="middle">R_TRIAD = T_W T_Bᵀ ∈ SO(3)   (ignores dip I!)</text>
+                </svg>
+            """.trimIndent(),
+            caption = """Left: Earth's magnetic field dips below the horizontal North axis by inclination \(I\). Right: Gravity-Primary TRIAD locks \(\mathbf{t}_1\) to gravity and projects out the dip component of \(\hat{\mathbf{v}}_2\) via cross products."""
+        ),
         TextbookBlock.Derivation(
             title = """Proving \(R_{\text{TRIAD}} \in SO(3)\) and Why Gravity-Primary TRIAD Ignores Dip Angle \(I\)""",
             steps = listOf(

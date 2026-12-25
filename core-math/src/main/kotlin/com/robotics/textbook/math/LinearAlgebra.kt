@@ -170,36 +170,95 @@ object LinearAlgebra {
     /**
      * Exact Singular Value Decomposition B = U * diag(s0, s1, s2) * V^T
      * with s0 >= s1 >= s2 >= 0, orthogonal U, V in O(3), and det(V) = +1.
+     *
+     * Uses one-sided Hestenes–Jacobi column orthogonalization directly on B (never forming B^T B),
+     * preserving full relative accuracy on small singular values for ill-conditioned matrices
+     * (homographies, essential/fundamental matrices, and Wahba matrices up to kappa ~ 1e12).
      */
-    fun svd3x3(b: Mat3): Svd3x3 {
-        val eig = jacobiSymmetricEigen3x3(b.transpose() * b)
-        val s0 = sqrt(eig.l0.coerceAtLeast(0.0))
-        val s1 = sqrt(eig.l1.coerceAtLeast(0.0))
-        val s2 = sqrt(eig.l2.coerceAtLeast(0.0))
-
-        val v0 = eig.eigenvectors.col0()
-        val v1 = eig.eigenvectors.col1()
-        val v2 = eig.eigenvectors.col2()
-
-        if (s0 < 1e-12) {
+    fun svd3x3(b: Mat3, maxSweeps: Int = 40): Svd3x3 {
+        val rawCols = arrayOf(b.col0(), b.col1(), b.col2())
+        val scale = maxOf(rawCols[0].norm(), rawCols[1].norm(), rawCols[2].norm())
+        if (scale == 0.0) {
             return Svd3x3(Mat3.IDENTITY, Vec3.ZERO, Mat3.IDENTITY)
         }
 
-        val u0 = (b * v0).normalized()
+        val invScale = 1.0 / scale
+        val a = arrayOf(rawCols[0] * invScale, rawCols[1] * invScale, rawCols[2] * invScale)
+        val v = arrayOf(Vec3.UNIT_X, Vec3.UNIT_Y, Vec3.UNIT_Z)
 
-        val u1 = if (s1 > 1e-12) {
-            val raw1 = b * v1
+        val pairs = arrayOf(0 to 1, 0 to 2, 1 to 2)
+        for (sweep in 0 until maxSweeps) {
+            var converged = true
+            for ((p, q) in pairs) {
+                val ap = a[p]
+                val aq = a[q]
+                val app = ap dot ap
+                val aqq = aq dot aq
+                val apq = ap dot aq
+                val denom = sqrt(app * aqq)
+                if (denom == 0.0 || abs(apq) <= 1e-15 * denom) continue
+                converged = false
+
+                // Rutishauser Jacobi rotation angle maximizing numerical stability
+                val tau = (aqq - app) / (2.0 * apq)
+                val t = if (tau >= 0.0) {
+                    1.0 / (tau + sqrt(1.0 + tau * tau))
+                } else {
+                    -1.0 / (-tau + sqrt(1.0 + tau * tau))
+                }
+                val c = 1.0 / sqrt(1.0 + t * t)
+                val s = t * c
+
+                a[p] = ap * c - aq * s
+                a[q] = ap * s + aq * c
+                val vp = v[p]
+                val vq = v[q]
+                v[p] = vp * c - vq * s
+                v[q] = vp * s + vq * c
+            }
+            if (converged) break
+        }
+
+        val norms = doubleArrayOf(a[0].norm(), a[1].norm(), a[2].norm())
+        val order = listOf(0, 1, 2).sortedByDescending { norms[it] }
+        val s0 = norms[order[0]]
+        val s1 = norms[order[1]]
+        val s2 = norms[order[2]]
+
+        val a0 = a[order[0]]
+        val a1 = a[order[1]]
+        var a2 = a[order[2]]
+
+        val v0Raw = v[order[0]].normalized()
+        val v1Raw = v[order[1]].normalized()
+        val v2Raw = v[order[2]].normalized()
+
+        // Enforce exact orthonormality and det(V) = +1; if v2 flips sign, flip a2 to keep B = U S V^T
+        val v0 = v0Raw
+        val v1Orth = v1Raw - v0 * (v0 dot v1Raw)
+        val v1 = if (v1Orth.norm() > 1e-12) v1Orth.normalized() else arbitraryOrthogonal(v0)
+        val v2 = (v0 cross v1).normalized()
+        if ((v2 dot v2Raw) < 0.0) {
+            a2 = -a2
+        }
+
+        val tol = 1e-15 * s0
+        val u0 = a0 / s0
+        val u1 = if (s1 > tol) {
+            val raw1 = a1 / s1
             val orth1 = raw1 - u0 * (u0 dot raw1)
             if (orth1.norm() > 1e-12) orth1.normalized() else arbitraryOrthogonal(u0)
         } else {
             arbitraryOrthogonal(u0)
         }
-
         val u2Rh = (u0 cross u1).normalized()
-        val u2 = if (s2 > 1e-12 && (u2Rh dot (b * v2)) < 0.0) -u2Rh else u2Rh
+        val u2 = if (s2 > 0.0 && (u2Rh dot a2) < 0.0) -u2Rh else u2Rh
 
-        val u = Mat3.fromColumns(u0, u1, u2)
-        return Svd3x3(u = u, singularValues = Vec3(s0, s1, s2), v = eig.eigenvectors)
+        return Svd3x3(
+            u = Mat3.fromColumns(u0, u1, u2),
+            singularValues = Vec3(s0 * scale, s1 * scale, s2 * scale),
+            v = Mat3.fromColumns(v0, v1, v2)
+        )
     }
 
     /**

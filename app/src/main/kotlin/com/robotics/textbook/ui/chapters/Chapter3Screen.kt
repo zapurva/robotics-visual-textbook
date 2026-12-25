@@ -17,18 +17,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -61,9 +56,14 @@ import com.robotics.textbook.sensors.BindSensorHubToLifecycle
 import com.robotics.textbook.sensors.ImuSensorChannel
 import com.robotics.textbook.sensors.ImuSensorHub
 import com.robotics.textbook.ui.components.AllanPlot
+import com.robotics.textbook.ui.components.ChapterLabShell
 import com.robotics.textbook.ui.components.LatexFormulaCard
+import com.robotics.textbook.ui.components.MetricReadoutItem
+import com.robotics.textbook.ui.components.MetricReadoutRow
+import com.robotics.textbook.ui.components.PillToggle
+import com.robotics.textbook.ui.components.PillToggleBar
 import com.robotics.textbook.ui.components.SensorAvailabilityBanner
-import com.robotics.textbook.ui.components.TextbookReaderView
+import com.robotics.textbook.ui.components.ViewportOverlayContainer
 import com.robotics.textbook.ui.theme.LabColors
 import com.robotics.textbook.ui.theme.LabIcons
 import kotlinx.coroutines.delay
@@ -88,7 +88,6 @@ private enum class AllanSensorChoice(val label: String, val unit: String) {
     ACCEL("Accelerometer", "m/s²")
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Chapter3Screen(
     onBack: () -> Unit,
@@ -318,201 +317,130 @@ fun Chapter3Screen(
         vm.clearAllan()
     }
 
-    Scaffold(
-        containerColor = LabColors.Background,
-        topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text("Ch 3: Noise, Bias & Calibration", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            text = when (activeTab) {
-                                Chapter3Tab.READ -> "Standalone Textbook • Tap derivations to expand"
-                                Chapter3Tab.MAG_ELLIPSOID -> if (sensorHub.usingUncalibratedMag) "RAW Uncalibrated Mag • ${"%.0f".format(Locale.US, sensorSnapshot.magHz)} Hz" else "Magnetometer • ${"%.0f".format(Locale.US, sensorSnapshot.magHz)} Hz"
-                                Chapter3Tab.GYRO_BIAS -> if (sensorHub.usingUncalibratedGyro) "RAW Uncalibrated Gyro • ${"%.0f".format(Locale.US, sensorSnapshot.gyroHz)} Hz" else "Gyroscope • ${"%.0f".format(Locale.US, sensorSnapshot.gyroHz)} Hz"
-                                Chapter3Tab.ALLAN_DEV -> "Static Allan Lab • ${allanChoice.label}"
-                            },
-                            color = LabColors.TextSecondary,
-                            fontSize = 11.sp,
-                            fontFamily = FontFamily.Monospace
-                        )
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                },
-                actions = {
-                    if (activeTab == Chapter3Tab.MAG_ELLIPSOID) {
-                        IconButton(onClick = { magRenderer.camera.reset() }) {
-                            Icon(Icons.Default.Refresh, contentDescription = "Reset Camera")
-                        }
-                    } else if (activeTab == Chapter3Tab.GYRO_BIAS) {
-                        IconButton(onClick = { resetGyroBiasLab() }) {
-                            Icon(LabIcons.RestartAlt, contentDescription = "Zero Both")
-                        }
-                        IconButton(onClick = { gyroRenderer.camera.reset() }) {
-                            Icon(Icons.Default.Refresh, contentDescription = "Reset Camera")
-                        }
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = LabColors.Surface,
-                    titleContentColor = LabColors.TextPrimary,
-                    navigationIconContentColor = LabColors.TextPrimary,
-                    actionIconContentColor = LabColors.TextPrimary
-                )
-            )
+    ChapterLabShell(
+        title = "Ch 3: Noise, Bias & Calibration",
+        subtitle = when (activeTab) {
+            Chapter3Tab.READ -> "Standalone Textbook • Tap derivations to expand"
+            Chapter3Tab.MAG_ELLIPSOID -> if (sensorHub.usingUncalibratedMag) "RAW Uncalibrated Mag • ${"%.0f".format(Locale.US, sensorSnapshot.magHz)} Hz" else "Magnetometer • ${"%.0f".format(Locale.US, sensorSnapshot.magHz)} Hz"
+            Chapter3Tab.GYRO_BIAS -> if (sensorHub.usingUncalibratedGyro) "RAW Uncalibrated Gyro • ${"%.0f".format(Locale.US, sensorSnapshot.gyroHz)} Hz" else "Gyroscope • ${"%.0f".format(Locale.US, sensorSnapshot.gyroHz)} Hz"
+            Chapter3Tab.ALLAN_DEV -> "Static Allan Lab • ${allanChoice.label}"
+        },
+        onBack = onBack,
+        tabLabels = Chapter3Tab.entries.map { it.label },
+        selectedTabIndex = activeTab.ordinal,
+        onSelectTab = { activeTab = Chapter3Tab.entries[it] },
+        chapter = CHAPTER_3_TEXTBOOK,
+        onOpenLab = { key ->
+            when (key) {
+                "mag_ellipsoid" -> activeTab = Chapter3Tab.MAG_ELLIPSOID
+                "gyro_bias" -> {
+                    resetGyroBiasLab()
+                    activeTab = Chapter3Tab.GYRO_BIAS
+                }
+                "allan_dev" -> activeTab = Chapter3Tab.ALLAN_DEV
+            }
+        },
+        isReadTab = !isLabTab,
+        tabFontSize = 10.5.sp,
+        tabHorizontalPadding = 10.dp,
+        topBarActions = {
+            if (activeTab == Chapter3Tab.MAG_ELLIPSOID) {
+                IconButton(onClick = { magRenderer.camera.reset() }) {
+                    Icon(Icons.Default.Refresh, contentDescription = "Reset Camera")
+                }
+            } else if (activeTab == Chapter3Tab.GYRO_BIAS) {
+                IconButton(onClick = { resetGyroBiasLab() }) {
+                    Icon(LabIcons.RestartAlt, contentDescription = "Zero Both")
+                }
+                IconButton(onClick = { gyroRenderer.camera.reset() }) {
+                    Icon(Icons.Default.Refresh, contentDescription = "Reset Camera")
+                }
+            }
         }
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-        ) {
-            // Chapter 3 Tab Bar: Read | Mag Ellipsoid | Gyro Bias | Allan Dev
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(LabColors.Surface)
-                    .padding(horizontal = 10.dp, vertical = 8.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(LabColors.Background)
-                    .border(1.dp, LabColors.Border, RoundedCornerShape(10.dp))
-                    .padding(3.dp),
-                horizontalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
-                Chapter3Tab.entries.forEach { tab ->
-                    val selected = activeTab == tab
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(if (selected) LabColors.Accent else Color.Transparent)
-                            .clickable { activeTab = tab }
-                            .padding(horizontal = 4.dp, vertical = 10.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = tab.label,
-                            color = if (selected) LabColors.Background else LabColors.TextSecondary,
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+    ) {
+        when (activeTab) {
+            Chapter3Tab.READ -> Unit
+
+            Chapter3Tab.MAG_ELLIPSOID -> {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    if (!sensorHub.hasMag) {
+                        SensorAvailabilityBanner(
+                            message = "No magnetometer detected on this device — ellipsoid calibration requires a 3-axis magnetometer.",
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                        )
+                    } else if (!sensorHub.usingUncalibratedMag) {
+                        SensorAvailabilityBanner(
+                            message = "Uncalibrated magnetometer stream unavailable — using OS-calibrated magnetometer (hard-iron offset may already be reduced).",
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                         )
                     }
+                    MagEllipsoidLabView(
+                        renderer = magRenderer,
+                        rawSamples = magUi.cloud,
+                        latestRaw = magUi.latest,
+                        octants = magUi.octants,
+                        capturing = magCapturing,
+                        fitting = magUi.fitting,
+                        cloudView = magCloudView,
+                        calibration = magUi.calibration,
+                        androidBias = sensorHub.androidMagBias,
+                        onToggleCapture = {
+                            magCapturing = !magCapturing
+                            sensorFlags.magCapturing = magCapturing
+                        },
+                        onSelectView = { magCloudView = it },
+                        onFit = { fitMagEllipsoid() },
+                        onClear = { clearMagCloud() },
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
 
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-            ) {
-                TextbookReaderView(
-                    chapter = CHAPTER_3_TEXTBOOK,
-                    onOpenLab = { key ->
-                        when (key) {
-                            "mag_ellipsoid" -> activeTab = Chapter3Tab.MAG_ELLIPSOID
-                            "gyro_bias" -> {
-                                resetGyroBiasLab()
-                                activeTab = Chapter3Tab.GYRO_BIAS
-                            }
-                            "allan_dev" -> activeTab = Chapter3Tab.ALLAN_DEV
-                        }
-                    },
-                    visible = activeTab == Chapter3Tab.READ,
-                    modifier = Modifier.fillMaxSize()
-                )
-
-                when (activeTab) {
-                    Chapter3Tab.READ -> Unit
-
-                    Chapter3Tab.MAG_ELLIPSOID -> {
-                        Column(modifier = Modifier.fillMaxSize()) {
-                            if (!sensorHub.hasMag) {
-                                SensorAvailabilityBanner(
-                                    message = "No magnetometer detected on this device — ellipsoid calibration requires a 3-axis magnetometer.",
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                                )
-                            } else if (!sensorHub.usingUncalibratedMag) {
-                                SensorAvailabilityBanner(
-                                    message = "Uncalibrated magnetometer stream unavailable — using OS-calibrated magnetometer (hard-iron offset may already be reduced).",
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                                )
-                            }
-                            MagEllipsoidLabView(
-                                renderer = magRenderer,
-                                rawSamples = magUi.cloud,
-                                latestRaw = magUi.latest,
-                                octants = magUi.octants,
-                                capturing = magCapturing,
-                                fitting = magUi.fitting,
-                                cloudView = magCloudView,
-                                calibration = magUi.calibration,
-                                androidBias = sensorHub.androidMagBias,
-                                onToggleCapture = {
-                                    magCapturing = !magCapturing
-                                    sensorFlags.magCapturing = magCapturing
-                                },
-                                onSelectView = { magCloudView = it },
-                                onFit = { fitMagEllipsoid() },
-                                onClear = { clearMagCloud() },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-
-                    Chapter3Tab.GYRO_BIAS -> {
-                        Column(modifier = Modifier.fillMaxSize()) {
-                            if (sensorHub.hasGyro && !sensorHub.usingUncalibratedGyro) {
-                                SensorAvailabilityBanner(
-                                    message = "Uncalibrated gyroscope stream unavailable — using OS-calibrated gyroscope (residual drift will appear smaller).",
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                                )
-                            }
-                            GyroBiasLabView(
-                                renderer = gyroRenderer,
-                                state = gyroState.copy(androidBias = sensorHub.androidGyroBias),
-                                overlay = gyroOverlay,
-                                onToggleOverlay = { gyroOverlay = it },
-                                onZeroBoth = { resetGyroBiasLab() },
-                                onCalibrate3s = { startGyroBiasCalibration() },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-
-                    Chapter3Tab.ALLAN_DEV -> {
-                        AllanDevLabView(
-                            choice = allanChoice,
-                            recording = allanRecording,
-                            sampleCount = allanUi.sampleCount,
-                            analysis = allanUi.analysis,
-                            onSelectChoice = { newChoice ->
-                                clearAllan()
-                                allanChoice = newChoice
-                                sensorFlags.allanChoice = newChoice
-                            },
-                            onToggleRecord = {
-                                if (allanRecording) {
-                                    allanRecording = false
-                                    sensorFlags.allanRecording = false
-                                    // Trigger final off-main-thread evaluation on stop
-                                    vm.evaluateAllanAsync(minSamples = 30)
-                                } else {
-                                    clearAllan()
-                                    allanRecording = true
-                                    sensorFlags.allanRecording = true
-                                }
-                            },
-                            onClear = { clearAllan() },
-                            modifier = Modifier.fillMaxSize()
+            Chapter3Tab.GYRO_BIAS -> {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    if (sensorHub.hasGyro && !sensorHub.usingUncalibratedGyro) {
+                        SensorAvailabilityBanner(
+                            message = "Uncalibrated gyroscope stream unavailable — using OS-calibrated gyroscope (residual drift will appear smaller).",
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                         )
                     }
+                    GyroBiasLabView(
+                        renderer = gyroRenderer,
+                        state = gyroState.copy(androidBias = sensorHub.androidGyroBias),
+                        overlay = gyroOverlay,
+                        onToggleOverlay = { gyroOverlay = it },
+                        onZeroBoth = { resetGyroBiasLab() },
+                        onCalibrate3s = { startGyroBiasCalibration() },
+                        modifier = Modifier.weight(1f)
+                    )
                 }
+            }
+
+            Chapter3Tab.ALLAN_DEV -> {
+                AllanDevLabView(
+                    choice = allanChoice,
+                    recording = allanRecording,
+                    sampleCount = allanUi.sampleCount,
+                    analysis = allanUi.analysis,
+                    onSelectChoice = { newChoice ->
+                        clearAllan()
+                        allanChoice = newChoice
+                        sensorFlags.allanChoice = newChoice
+                    },
+                    onToggleRecord = {
+                        if (allanRecording) {
+                            allanRecording = false
+                            sensorFlags.allanRecording = false
+                            vm.evaluateAllanAsync(minSamples = 30)
+                        } else {
+                            clearAllan()
+                            allanRecording = true
+                            sensorFlags.allanRecording = true
+                        }
+                    },
+                    onClear = { clearAllan() },
+                    modifier = Modifier.fillMaxSize()
+                )
             }
         }
     }
@@ -572,44 +500,13 @@ private fun MagEllipsoidLabView(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         // Pinned 3D OpenGL ES 3.0 Viewport (outside scroll to prevent SurfaceView clip bleed)
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(255.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .border(1.dp, LabColors.Border, RoundedCornerShape(16.dp))
-        ) {
+        ViewportOverlayContainer {
             Viewport3D(sceneState = sceneState, renderer = renderer, modifier = Modifier.fillMaxSize())
 
-            // Top-left Raw / Calibrated / Both switcher
-            Row(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(10.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(LabColors.Surface.copy(alpha = 0.85f))
-                    .border(1.dp, LabColors.Border, RoundedCornerShape(10.dp))
-                    .padding(3.dp),
-                horizontalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
+            PillToggleBar(modifier = Modifier.align(Alignment.TopStart)) {
                 MagCloudView.entries.forEach { v ->
                     val enabled = v == MagCloudView.RAW || calibration != null
-                    val selected = cloudView == v
-                    Text(
-                        text = v.label,
-                        color = when {
-                            selected -> LabColors.Background
-                            enabled -> LabColors.TextSecondary
-                            else -> LabColors.TextSecondary.copy(alpha = 0.35f)
-                        },
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(if (selected) LabColors.Accent else Color.Transparent)
-                            .clickable(enabled = enabled) { onSelectView(v) }
-                            .padding(horizontal = 9.dp, vertical = 4.dp)
-                    )
+                    PillToggle(v.label, cloudView == v, enabled = enabled) { onSelectView(v) }
                 }
             }
 
@@ -696,11 +593,11 @@ private fun MagEllipsoidLabView(
                     }
                 }
 
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    StatItem("Points", "${rawSamples.size}", LabColors.TextPrimary)
-                    StatItem("Raw σ(‖B‖)", calibration?.let { "${"%.2f".format(Locale.US, it.rawNormStd)} μT" } ?: "—", LabColors.Mag)
-                    StatItem("Cal σ(‖B‖)", calibration?.let { "${"%.2f".format(Locale.US, it.calNormStd)} μT" } ?: "—", LabColors.Success)
-                    StatItem("B₀", calibration?.let { "${"%.1f".format(Locale.US, it.referenceFieldNorm)} μT" } ?: "—", LabColors.Gyro)
+                MetricReadoutRow {
+                    MetricReadoutItem("Points", "${rawSamples.size}", LabColors.TextPrimary, valueFontSize = 13.sp)
+                    MetricReadoutItem("Raw σ(‖B‖)", calibration?.let { "${"%.2f".format(Locale.US, it.rawNormStd)} μT" } ?: "—", LabColors.Mag, valueFontSize = 13.sp)
+                    MetricReadoutItem("Cal σ(‖B‖)", calibration?.let { "${"%.2f".format(Locale.US, it.calNormStd)} μT" } ?: "—", LabColors.Success, valueFontSize = 13.sp)
+                    MetricReadoutItem("B₀", calibration?.let { "${"%.1f".format(Locale.US, it.referenceFieldNorm)} μT" } ?: "—", LabColors.Gyro, valueFontSize = 13.sp)
                 }
 
                 if (calibration != null) {
@@ -789,27 +686,12 @@ private fun GyroBiasLabView(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         // Pinned 3D OpenGL ES 3.0 Viewport (outside scroll to prevent SurfaceView clip bleed)
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(255.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .border(1.dp, LabColors.Border, RoundedCornerShape(16.dp))
-        ) {
+        ViewportOverlayContainer {
             Viewport3D(sceneState = sceneState, renderer = renderer, modifier = Modifier.fillMaxSize())
 
-            Row(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(10.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(LabColors.Surface.copy(alpha = 0.85f))
-                    .border(1.dp, LabColors.Border, RoundedCornerShape(10.dp))
-                    .padding(3.dp),
-                horizontalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
-                ModeChip("Side-by-Side", !overlay) { onToggleOverlay(false) }
-                ModeChip("Overlay", overlay) { onToggleOverlay(true) }
+            PillToggleBar(modifier = Modifier.align(Alignment.TopStart)) {
+                PillToggle("Side-by-Side", !overlay) { onToggleOverlay(false) }
+                PillToggle("Overlay", overlay) { onToggleOverlay(true) }
             }
 
             Row(
@@ -844,10 +726,10 @@ private fun GyroBiasLabView(
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    StatItem("Cal Drift", "${"%.2f".format(Locale.US, state.calDriftDeg)}°", LabColors.Success)
-                    StatItem("Raw Drift", "${"%.2f".format(Locale.US, state.rawDriftDeg)}°", LabColors.Accel)
-                    StatItem("Elapsed", "${"%.1f".format(Locale.US, state.elapsedSec)} s", LabColors.TextPrimary)
+                MetricReadoutRow {
+                    MetricReadoutItem("Cal Drift", "${"%.2f".format(Locale.US, state.calDriftDeg)}°", LabColors.Success, valueFontSize = 13.sp)
+                    MetricReadoutItem("Raw Drift", "${"%.2f".format(Locale.US, state.rawDriftDeg)}°", LabColors.Accel, valueFontSize = 13.sp)
+                    MetricReadoutItem("Elapsed", "${"%.1f".format(Locale.US, state.elapsedSec)} s", LabColors.TextPrimary, valueFontSize = 13.sp)
                 }
 
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -984,10 +866,10 @@ private fun AllanDevLabView(
                 }
             }
 
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                StatItem("Samples", "$sampleCount", LabColors.TextPrimary)
-                StatItem("Duration", analysis?.let { "${"%.1f".format(Locale.US, it.durationSec)} s" } ?: "0.0 s", LabColors.Accent)
-                StatItem("Rate", analysis?.let { "${"%.0f".format(Locale.US, it.sampleRateHz)} Hz" } ?: "—", LabColors.TextSecondary)
+            MetricReadoutRow {
+                MetricReadoutItem("Samples", "$sampleCount", LabColors.TextPrimary, valueFontSize = 13.sp)
+                MetricReadoutItem("Duration", analysis?.let { "${"%.1f".format(Locale.US, it.durationSec)} s" } ?: "0.0 s", LabColors.Accent, valueFontSize = 13.sp)
+                MetricReadoutItem("Rate", analysis?.let { "${"%.0f".format(Locale.US, it.sampleRateHz)} Hz" } ?: "—", LabColors.TextSecondary, valueFontSize = 13.sp)
             }
 
             if (analysis != null) {
@@ -1003,9 +885,7 @@ private fun AllanDevLabView(
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     if (choice == AllanSensorChoice.GYRO) {
-                        // Convert rad/sqrt(s) -> deg/sqrt(hr) via (180/pi) * 60
                         val arwDegPerSqrtHr = meanN * (180.0 / PI) * 60.0
-                        // Convert rad/s -> deg/hr via (180/pi) * 3600
                         val biasDegPerHr = meanB * (180.0 / PI) * 3600.0
                         Text(
                             text = "Angle Random Walk N ≈ ${"%.2e".format(Locale.US, meanN)} rad/√s (${"%.3f".format(Locale.US, arwDegPerSqrtHr)} °/√hr)",
@@ -1050,34 +930,5 @@ private fun AllanDevLabView(
             }
         }
         Spacer(modifier = Modifier.height(14.dp))
-    }
-}
-
-@Composable
-private fun ModeChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    Text(
-        text = label,
-        color = if (selected) LabColors.Background else LabColors.TextSecondary,
-        fontSize = 11.sp,
-        fontWeight = FontWeight.SemiBold,
-        modifier = Modifier
-            .clip(RoundedCornerShape(7.dp))
-            .background(if (selected) LabColors.Accent else Color.Transparent)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 9.dp, vertical = 4.dp)
-    )
-}
-
-@Composable
-private fun StatItem(label: String, value: String, color: Color) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(label, color = LabColors.TextSecondary, fontSize = 10.sp)
-        Text(
-            text = value,
-            color = color,
-            fontSize = 13.sp,
-            fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.Bold
-        )
     }
 }

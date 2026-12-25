@@ -21,7 +21,8 @@ class MahonyComplementaryFilter(
     var accelWeight: Double = 1.0,
     var magWeight: Double = 0.6,
     var useMagnetometer: Boolean = true,
-    var accelGateMs2: Double = 2.0
+    var accelGateMs2: Double = 2.0,
+    var magYawOnly: Boolean = false
 ) {
     var rotation: SO3 = SO3.IDENTITY
         private set
@@ -55,8 +56,20 @@ class MahonyComplementaryFilter(
         // Magnetometer innovation
         if (useMagnetometer && magBody != null && magBody.norm() > 5.0) {
             val bm = magBody.normalized()
-            val vmHat = rotation.inverse() * StaticAttitudeSolver.magRefEnu(dipAngleRad)
-            error += (bm cross vmHat) * magWeight
+            if (magYawOnly) {
+                // Project measured magnetic field onto the world ENU horizontal plane so yaw feedback
+                // is invariant to geomagnetic dip angle I and cannot leak into Roll/Pitch tilt.
+                val mW = rotation * bm
+                val hNorm = sqrt(mW.x * mW.x + mW.y * mW.y)
+                if (hNorm > 1e-3) {
+                    val sinYawErr = mW.x / hNorm // ([mW_horiz/|mW_horiz|] x [0,1,0])_z = sin(delta_psi_W)
+                    val zBody = rotation.inverse() * StaticAttitudeSolver.GRAVITY_REF_ENU
+                    error += zBody * (sinYawErr * magWeight)
+                }
+            } else {
+                val vmHat = rotation.inverse() * StaticAttitudeSolver.magRefEnu(dipAngleRad)
+                error += (bm cross vmHat) * magWeight
+            }
         }
 
         if (ki > 0.0) {
@@ -80,11 +93,12 @@ class MahonyComplementaryFilter(
 class ErrorStateEkf(
     var gyroNoiseSigma: Double = 0.015,     // rad / sqrt(s) (ARW process noise)
     var biasWalkSigma: Double = 0.002,      // rad / s / sqrt(s) (bias random walk)
-    var accelMeasSigma: Double = 0.12,      // dimensionless unit-vector measurement noise
+    var accelMeasSigma: Double = 0.12,      // dimensionless unit-vector measurement noise (calibrated at 50 Hz)
     var magMeasSigma: Double = 0.22,        // dimensionless unit-vector measurement noise
     var useMagnetometer: Boolean = true,
     var accelGateEnabled: Boolean = true,
-    var accelGateThresholdMs2: Double = 1.8
+    var accelGateThresholdMs2: Double = 1.8,
+    var magYawOnly: Boolean = false
 ) {
     var rotation: SO3 = SO3.IDENTITY
         private set
@@ -130,18 +144,22 @@ class ErrorStateEkf(
         if (dtSec <= 0.0) return
 
         val omega = rawOmegaBody - gyroBias
-        val dR = SO3.exp(omega * dtSec)
+        val phi = omega * dtSec
+        val dR = SO3.exp(phi)
         rotation = (rotation * dR).reorthogonalize()
 
-        // Discrete-time error-state transition Jacobian:
-        //   F_x = [ dR^T   -I*dt ]
-        //         [  0       I   ]
+        // Exact discrete-time error-state transition Jacobian for constant omega on SO(3):
+        //   F_x = [ dR^T   -Jr(omega * dt) * dt ]
+        //         [  0               I          ]
         val drT = dR.matrix.transpose()
+        val minusJrDt = SO3.rightJacobian(phi) * (-dtSec)
         val f = Array(6) { DoubleArray(6) }
         f[0][0] = drT.m00; f[0][1] = drT.m01; f[0][2] = drT.m02
         f[1][0] = drT.m10; f[1][1] = drT.m11; f[1][2] = drT.m12
         f[2][0] = drT.m20; f[2][1] = drT.m21; f[2][2] = drT.m22
-        f[0][3] = -dtSec; f[1][4] = -dtSec; f[2][5] = -dtSec
+        f[0][3] = minusJrDt.m00; f[0][4] = minusJrDt.m01; f[0][5] = minusJrDt.m02
+        f[1][3] = minusJrDt.m10; f[1][4] = minusJrDt.m11; f[1][5] = minusJrDt.m12
+        f[2][3] = minusJrDt.m20; f[2][4] = minusJrDt.m21; f[2][5] = minusJrDt.m22
         f[3][3] = 1.0; f[4][4] = 1.0; f[5][5] = 1.0
 
         val fp = matMul(f, p)
@@ -155,8 +173,13 @@ class ErrorStateEkf(
         copySymmetrized(nextP, p)
     }
 
-    /** Accelerometer gravity vector update with optional linear-acceleration shock gating. */
-    fun updateAccelerometer(accelBody: Vec3) {
+    /**
+     * Accelerometer gravity vector update with optional linear-acceleration shock gating.
+     *
+     * When [dtSec] is provided, scales measurement noise as `accelMeasSigma * sqrt(0.02 / dtSec)`
+     * so continuous-time information rate (filter bandwidth) stays invariant across 50 Hz–400 Hz IMUs.
+     */
+    fun updateAccelerometer(accelBody: Vec3, dtSec: Double? = null) {
         val norm = accelBody.norm()
         if (norm < 1e-3) return
         val shock = abs(norm - StaticAttitudeSolver.STANDARD_GRAVITY)
@@ -165,23 +188,84 @@ class ErrorStateEkf(
             return
         }
         accelGatedOut = false
+        val effectiveSigma = if (dtSec != null) {
+            accelMeasSigma * sqrt(0.02 / dtSec.coerceIn(0.001, 0.2))
+        } else {
+            accelMeasSigma
+        }
         lastAccelInnovation = updateUnitVector(
             worldRefUnit = StaticAttitudeSolver.GRAVITY_REF_ENU,
             bodyMeasUnit = accelBody / norm,
-            measSigma = accelMeasSigma
+            measSigma = effectiveSigma
         )
     }
 
-    /** Magnetometer vector update using local geomagnetic inclination (dip) angle I. */
+    /**
+     * Magnetometer update using local geomagnetic inclination (dip) angle [dipAngleRad].
+     * When [magYawOnly] is enabled, uses a tilt-decoupled 1D world-ENU yaw measurement so
+     * magnetic dip anomalies near ferromagnetic objects cannot leak into Roll/Pitch.
+     */
     fun updateMagnetometer(magBody: Vec3, dipAngleRad: Double) {
         if (!useMagnetometer) return
         val norm = magBody.norm()
         if (norm < 5.0) return
-        lastMagInnovation = updateUnitVector(
-            worldRefUnit = StaticAttitudeSolver.magRefEnu(dipAngleRad),
-            bodyMeasUnit = magBody / norm,
-            measSigma = magMeasSigma
-        )
+        val magUnit = magBody / norm
+        lastMagInnovation = if (magYawOnly) {
+            updateScalarYawFromMag(bodyMagUnit = magUnit, measSigma = magMeasSigma)
+        } else {
+            updateUnitVector(
+                worldRefUnit = StaticAttitudeSolver.magRefEnu(dipAngleRad),
+                bodyMeasUnit = magUnit,
+                measSigma = magMeasSigma
+            )
+        }
+    }
+
+    /**
+     * Tilt-decoupled 1D world-ENU yaw update from magnetometer reading [bodyMagUnit]:
+     *   m_W = R_hat * b_m,  y = atan2(m_{W,x}, m_{W,y}) = +delta_psi_W
+     *   H   = [ z_B^T, 0_{1x3} ]  where z_B = R_hat^T * e_z (world +Z expressed in body frame).
+     */
+    fun updateScalarYawFromMag(bodyMagUnit: Vec3, measSigma: Double): Double {
+        val mW = rotation * bodyMagUnit
+        val hNorm = sqrt(mW.x * mW.x + mW.y * mW.y)
+        if (hNorm < 1e-3) return 0.0
+
+        val innov = atan2(mW.x, mW.y)
+        val zBody = rotation.inverse() * StaticAttitudeSolver.GRAVITY_REF_ENU
+        val hRow = doubleArrayOf(zBody.x, zBody.y, zBody.z, 0.0, 0.0, 0.0)
+
+        // P * H^T (6x1)
+        val pht = DoubleArray(6) { r ->
+            p[r][0] * hRow[0] + p[r][1] * hRow[1] + p[r][2] * hRow[2]
+        }
+
+        // Scalar innovation variance S = H P H^T + R_yaw
+        val yawSigma = measSigma / hNorm.coerceAtLeast(0.25)
+        val rVar = (yawSigma * yawSigma).coerceAtLeast(1e-8)
+        val sScalar = hRow[0] * pht[0] + hRow[1] * pht[1] + hRow[2] * pht[2] + rVar
+        if (sScalar < 1e-12) return abs(innov)
+
+        val kGain = DoubleArray(6) { r -> pht[r] / sScalar }
+        val deltaTheta = Vec3(kGain[0] * innov, kGain[1] * innov, kGain[2] * innov)
+        val deltaBias = Vec3(kGain[3] * innov, kGain[4] * innov, kGain[5] * innov)
+
+        // Joseph-form covariance update: P <- (I - K H) P (I - K H)^T + K R K^T
+        val ikh = Array(6) { r ->
+            DoubleArray(6) { c ->
+                val kh = if (c < 3) kGain[r] * hRow[c] else 0.0
+                (if (r == c) 1.0 else 0.0) - kh
+            }
+        }
+        val joseph = matMulTransposeB(matMul(ikh, p), ikh)
+        for (r in 0 until 6) {
+            for (c in 0 until 6) {
+                joseph[r][c] += rVar * kGain[r] * kGain[c]
+            }
+        }
+
+        injectAndReset(deltaTheta, deltaBias, joseph)
+        return abs(innov)
     }
 
     /**
@@ -248,13 +332,17 @@ class ErrorStateEkf(
             }
         }
 
-        // Manifold injection: R <- R (+) deltaTheta, b_g <- b_g + deltaBias
+        injectAndReset(deltaTheta, deltaBias, joseph)
+        return innov.norm()
+    }
+
+    /** Injects [deltaTheta] and [deltaBias] onto SO(3) x R^3 and applies exact reset Jacobian G = diag(Jr(deltaTheta), I). */
+    private fun injectAndReset(deltaTheta: Vec3, deltaBias: Vec3, joseph: Array<DoubleArray>) {
         rotation = (rotation boxplus deltaTheta).reorthogonalize()
         gyroBias += deltaBias
 
-        // ESKF reset Jacobian G = diag(I - 0.5 [deltaTheta]_x, I)
         val gReset = Array(6) { DoubleArray(6) }
-        val gTheta = Mat3.IDENTITY - deltaTheta.hat() * 0.5
+        val gTheta = SO3.rightJacobian(deltaTheta)
         gReset[0][0] = gTheta.m00; gReset[0][1] = gTheta.m01; gReset[0][2] = gTheta.m02
         gReset[1][0] = gTheta.m10; gReset[1][1] = gTheta.m11; gReset[1][2] = gTheta.m12
         gReset[2][0] = gTheta.m20; gReset[2][1] = gTheta.m21; gReset[2][2] = gTheta.m22
@@ -262,8 +350,6 @@ class ErrorStateEkf(
 
         val resetP = matMulTransposeB(matMul(gReset, joseph), gReset)
         copySymmetrized(resetP, p)
-
-        return innov.norm()
     }
 
     /** Body-frame 3x3 attitude error covariance block P_{theta,theta}. */

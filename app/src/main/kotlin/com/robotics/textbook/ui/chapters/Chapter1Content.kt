@@ -77,6 +77,68 @@ This distinction is crucial. When your phone sits motionless on a desk, its worl
             latex = """\mathbf{f}_B = R_{WB}^\top \left(\mathbf{a}_W - \mathbf{g}_W\right), \qquad \mathbf{g}_W = \begin{bmatrix} 0 \\ 0 \\ -9.81 \end{bmatrix}\text{ m/s}^2""",
             caption = "Ideal accelerometer measurement model in the ENU world frame."
         ),
+        TextbookBlock.Diagram(
+            svg = """
+                <svg viewBox="0 0 600 245" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system, Roboto, sans-serif">
+                  <defs>
+                    <marker id="c1-ax" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#F43F5E"/></marker>
+                    <marker id="c1-ay" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#22C55E"/></marker>
+                    <marker id="c1-az" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#38BDF8"/></marker>
+                    <marker id="c1-af" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#FBBF24"/></marker>
+                    <marker id="c1-ag" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#94A3B8"/></marker>
+                  </defs>
+                  <rect x="0" y="0" width="600" height="245" rx="10" fill="#0B101B"/>
+                  <!-- Panel 1: World {W} vs Body {B} -->
+                  <rect x="10" y="10" width="335" height="225" rx="8" fill="#131B2E" stroke="#283550"/>
+                  <text x="22" y="29" fill="#38BDF8" font-size="11" font-weight="700" letter-spacing="0.8">WORLD {W} (ENU)  ↔  BODY {B}</text>
+                  <!-- World ENU triad -->
+                  <line x1="65" y1="180" x2="130" y2="195" stroke="#F43F5E" stroke-width="2.2" marker-end="url(#c1-ax)"/>
+                  <line x1="65" y1="180" x2="112" y2="148" stroke="#22C55E" stroke-width="2.2" marker-end="url(#c1-ay)"/>
+                  <line x1="65" y1="180" x2="65" y2="108" stroke="#38BDF8" stroke-width="2.2" marker-end="url(#c1-az)"/>
+                  <text x="134" y="200" fill="#F43F5E" font-size="11" font-weight="700">+E</text>
+                  <text x="115" y="146" fill="#22C55E" font-size="11" font-weight="700">+N</text>
+                  <text x="53" y="101" fill="#38BDF8" font-size="11" font-weight="700">+U</text>
+                  <text x="48" y="216" fill="#94A3B8" font-size="10.5">{W} Fixed</text>
+                  <!-- R_WB curved arrow -->
+                  <path d="M 118 118 Q 168 80 212 108" fill="none" stroke="#38BDF8" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#c1-az)"/>
+                  <text x="148" y="84" fill="#F8FAFC" font-size="11.5" font-weight="700">R_WB ∈ SO(3)</text>
+                  <!-- Tilted Phone Body -->
+                  <g transform="translate(248, 148) rotate(-22)">
+                    <rect x="-26" y="-44" width="52" height="88" rx="8" fill="#1E293B" stroke="#38BDF8" stroke-width="1.8"/>
+                    <rect x="-20" y="-34" width="40" height="64" rx="3" fill="#0B101B" stroke="#283550"/>
+                    <line x1="0" y1="0" x2="54" y2="0" stroke="#F43F5E" stroke-width="2.2" marker-end="url(#c1-ax)"/>
+                    <line x1="0" y1="0" x2="0" y2="-62" stroke="#22C55E" stroke-width="2.2" marker-end="url(#c1-ay)"/>
+                    <line x1="0" y1="0" x2="-34" y2="26" stroke="#38BDF8" stroke-width="2.2" marker-end="url(#c1-az)"/>
+                    <text x="56" y="4" fill="#F43F5E" font-size="10.5" font-weight="700">+X_B</text>
+                    <text x="-11" y="-67" fill="#22C55E" font-size="10.5" font-weight="700">+Y_B</text>
+                    <text x="-56" y="38" fill="#38BDF8" font-size="10.5" font-weight="700">+Z_B</text>
+                  </g>
+                  <text x="215" y="216" fill="#94A3B8" font-size="10.5">v_W = R_WB v_B</text>
+
+                  <!-- Panel 2: MEMS Proof-Mass Specific Force -->
+                  <rect x="355" y="10" width="235" height="225" rx="8" fill="#131B2E" stroke="#283550"/>
+                  <text x="367" y="29" fill="#FBBF24" font-size="11" font-weight="700" letter-spacing="0.8">MEMS PROOF MASS (AT REST)</text>
+                  <!-- Chip housing -->
+                  <rect x="392" y="48" width="110" height="128" rx="8" fill="#0B101B" stroke="#475569" stroke-width="2"/>
+                  <!-- Top spring (stretched) -->
+                  <polyline points="447,48 447,58 437,63 457,69 437,75 457,81 447,86 447,94" fill="none" stroke="#94A3B8" stroke-width="1.6"/>
+                  <!-- Proof mass -->
+                  <rect x="422" y="94" width="50" height="34" rx="5" fill="#1E293B" stroke="#FBBF24" stroke-width="1.8"/>
+                  <text x="447" y="115" fill="#F8FAFC" font-size="11" font-weight="700" text-anchor="middle">m</text>
+                  <!-- Bottom spring (compressed) -->
+                  <polyline points="447,128 447,136 435,141 459,146 435,151 459,156 435,161 447,166 447,176" fill="none" stroke="#FBBF24" stroke-width="2"/>
+                  <!-- Force arrows -->
+                  <line x1="528" y1="114" x2="528" y2="62" stroke="#FBBF24" stroke-width="2.6" marker-end="url(#c1-af)"/>
+                  <text x="537" y="76" fill="#FBBF24" font-size="11" font-weight="700">f_W = −g_W</text>
+                  <text x="537" y="90" fill="#CBD5E1" font-size="10">+9.81 m/s²</text>
+                  <line x1="528" y1="120" x2="528" y2="168" stroke="#94A3B8" stroke-width="2" stroke-dasharray="3 2" marker-end="url(#c1-ag)"/>
+                  <text x="537" y="160" fill="#94A3B8" font-size="10.5">g_W (down)</text>
+                  <text x="472" y="200" fill="#CBD5E1" font-size="10.5" text-anchor="middle">Desk pushes up → spring compresses</text>
+                  <text x="472" y="216" fill="#FBBF24" font-size="10.5" font-weight="600" text-anchor="middle">f_B = R_WBᵀ (a_W − g_W)</text>
+                </svg>
+            """.trimIndent(),
+            caption = """Left: Passive frame change \(R_{WB}\) relating Android Body \(\{B\}\) to ENU World \(\{W\}\). Right: At rest, the accelerometer measures upward specific force \(\mathbf{f}_W = -\mathbf{g}_W = +9.81\text{ m/s}^2\)."""
+        ),
         TextbookBlock.Derivation(
             title = "Deriving the specific-force equation from Newton's 2nd Law",
             steps = listOf(

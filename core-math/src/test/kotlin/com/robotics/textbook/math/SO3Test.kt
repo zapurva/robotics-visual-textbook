@@ -103,8 +103,12 @@ class SO3Test {
 
             val jr = SO3.rightJacobian(phi)
             val jrInv = SO3.rightJacobianInv(phi)
+            val jl = SO3.leftJacobian(phi)
+            val jlInv = SO3.leftJacobianInv(phi)
             assertEquals("Jr * Jr^-1 != I at theta=$theta", 0.0, (jr * jrInv - Mat3.IDENTITY).frobeniusNormSq(), 1e-13)
-            assertEquals("Jl(phi) != Jr(-phi) at theta=$theta", 0.0, (SO3.leftJacobian(phi) - SO3.rightJacobian(-phi)).frobeniusNormSq(), 1e-15)
+            assertEquals("Jl * Jl^-1 != I at theta=$theta", 0.0, (jl * jlInv - Mat3.IDENTITY).frobeniusNormSq(), 1e-13)
+            assertEquals("Jl(phi) != Jr(-phi) at theta=$theta", 0.0, (jl - SO3.rightJacobian(-phi)).frobeniusNormSq(), 1e-15)
+            assertEquals("Jl^-1(phi) != Jr^-1(-phi) at theta=$theta", 0.0, (jlInv - SO3.rightJacobianInv(-phi)).frobeniusNormSq(), 1e-15)
         }
     }
 

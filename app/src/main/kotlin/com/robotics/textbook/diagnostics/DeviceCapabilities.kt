@@ -12,6 +12,7 @@ import java.util.Locale
 data class SensorCapability(
     val label: String,
     val present: Boolean,
+    val isImuStream: Boolean = false,
     val name: String = "Not available",
     val vendor: String = "",
     val maxRateHz: Double = 0.0,
@@ -62,25 +63,26 @@ object DeviceCapabilitiesInspector {
 
         val sm = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
         val sensorSpecs = listOf(
-            "Accelerometer" to Sensor.TYPE_ACCELEROMETER,
-            "Accelerometer (Uncal)" to Sensor.TYPE_ACCELEROMETER_UNCALIBRATED,
-            "Gyroscope" to Sensor.TYPE_GYROSCOPE,
-            "Gyroscope (Uncal)" to Sensor.TYPE_GYROSCOPE_UNCALIBRATED,
-            "Magnetometer" to Sensor.TYPE_MAGNETIC_FIELD,
-            "Magnetometer (Uncal)" to Sensor.TYPE_MAGNETIC_FIELD_UNCALIBRATED,
-            "Rotation Vector" to Sensor.TYPE_ROTATION_VECTOR,
-            "Game Rotation Vector" to Sensor.TYPE_GAME_ROTATION_VECTOR
+            Triple("Accelerometer", Sensor.TYPE_ACCELEROMETER, true),
+            Triple("Accelerometer (Uncal)", Sensor.TYPE_ACCELEROMETER_UNCALIBRATED, true),
+            Triple("Gyroscope", Sensor.TYPE_GYROSCOPE, true),
+            Triple("Gyroscope (Uncal)", Sensor.TYPE_GYROSCOPE_UNCALIBRATED, true),
+            Triple("Magnetometer", Sensor.TYPE_MAGNETIC_FIELD, true),
+            Triple("Magnetometer (Uncal)", Sensor.TYPE_MAGNETIC_FIELD_UNCALIBRATED, true),
+            Triple("Rotation Vector", Sensor.TYPE_ROTATION_VECTOR, false),
+            Triple("Game Rotation Vector", Sensor.TYPE_GAME_ROTATION_VECTOR, false)
         )
 
-        val sensors = sensorSpecs.map { (label, type) ->
+        val sensors = sensorSpecs.map { (label, type, isImu) ->
             val sensor = sm?.getDefaultSensor(type)
             if (sensor == null) {
-                SensorCapability(label = label, present = false)
+                SensorCapability(label = label, present = false, isImuStream = isImu)
             } else {
                 val maxHz = if (sensor.minDelay > 0) 1_000_000.0 / sensor.minDelay else 0.0
                 SensorCapability(
                     label = label,
                     present = true,
+                    isImuStream = isImu,
                     name = sensor.name,
                     vendor = sensor.vendor,
                     maxRateHz = maxHz,
