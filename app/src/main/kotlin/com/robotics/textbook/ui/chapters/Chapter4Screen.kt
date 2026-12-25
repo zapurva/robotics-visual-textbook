@@ -34,7 +34,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
@@ -60,8 +59,11 @@ import com.robotics.textbook.math.So3Integrator
 import com.robotics.textbook.math.StaticAttitudeSolver
 import com.robotics.textbook.math.TriadPriority
 import com.robotics.textbook.math.Vec3
+import com.robotics.textbook.sensors.BindSensorHubToLifecycle
+import com.robotics.textbook.sensors.ImuSensorChannel
 import com.robotics.textbook.sensors.ImuSensorHub
 import com.robotics.textbook.ui.components.LatexFormulaCard
+import com.robotics.textbook.ui.components.SensorAvailabilityBanner
 import com.robotics.textbook.ui.components.TextbookReaderView
 import com.robotics.textbook.ui.theme.LabColors
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -106,6 +108,8 @@ fun Chapter4Screen(onBack: () -> Unit) {
         ImuSensorHub(
             context = context,
             samplingDelay = SensorManager.SENSOR_DELAY_FASTEST,
+            enabledChannels = setOf(ImuSensorChannel.ACCEL, ImuSensorChannel.GYRO, ImuSensorChannel.MAG),
+            recordHistory = false,
             onGyroSample = { tsNs, omega ->
                 synchronized(gyroLock) {
                     val prev = gyroTiming.lastTsNs
@@ -126,16 +130,19 @@ fun Chapter4Screen(onBack: () -> Unit) {
     val snapshot by sensorHub.snapshot.collectAsState()
     val isLabTab = activeTab != Chapter4Tab.READ
 
-    DisposableEffect(sensorHub, isLabTab) {
-        if (isLabTab) {
+    BindSensorHubToLifecycle(
+        sensorHub = sensorHub,
+        enabled = isLabTab,
+        onBeforeStart = {
             synchronized(gyroLock) { gyroTiming.lastTsNs = 0L }
-            sensorHub.start()
         }
-        onDispose { sensorHub.stop() }
-    }
+    )
 
-    // Auto-initialize local dip angle once valid accel + mag readings arrive
-    if (isLabTab && !dipAutoInitialized && snapshot.accel.norm() > 5.0 && snapshot.mag.norm() > 10.0) {
+    // Auto-initialize local dip angle only once genuine accel + mag readings arrive
+    if (isLabTab && !dipAutoInitialized &&
+        snapshot.hasReceivedAccel && snapshot.hasReceivedMag &&
+        snapshot.accel.norm() > 5.0 && snapshot.mag.norm() > 10.0
+    ) {
         refDipRad = StaticAttitudeSolver.estimateDipAngleRad(snapshot.accel, snapshot.mag)
         dipAutoInitialized = true
     }
@@ -342,6 +349,12 @@ fun Chapter4Screen(onBack: () -> Unit) {
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    if (!sensorHub.hasMag) {
+                        SensorAvailabilityBanner(
+                            message = "No magnetometer detected on this device — TRIAD/Wahba require two non-collinear vector sensors."
+                        )
+                    }
+
                     // 3D OpenGL ES 3.0 Viewport
                     Box(
                         modifier = Modifier

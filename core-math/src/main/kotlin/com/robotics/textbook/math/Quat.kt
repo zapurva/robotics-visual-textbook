@@ -2,6 +2,7 @@ package com.robotics.textbook.math
 
 import kotlin.math.abs
 import kotlin.math.acos
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -62,11 +63,16 @@ data class Quat(val w: Double, val x: Double, val y: Double, val z: Double) {
         val q = if (w < 0.0) Quat(-w, -x, -y, -z) else this
         val v = Vec3(q.x, q.y, q.z)
         val vNorm = v.norm()
-        return if (vNorm < 1e-8) {
-            v * 2.0
-        } else {
-            val halfTheta = acos(q.w.coerceIn(-1.0, 1.0))
-            v * (2.0 * halfTheta / vNorm)
+        return when {
+            vNorm < 1e-8 && q.w > 0.0 -> {
+                val ratio = vNorm / q.w
+                v * ((2.0 / q.w) * (1.0 - (ratio * ratio) / 3.0))
+            }
+            vNorm < 1e-12 -> Vec3.ZERO
+            else -> {
+                val halfTheta = atan2(vNorm, q.w)
+                v * (2.0 * halfTheta / vNorm)
+            }
         }
     }
 

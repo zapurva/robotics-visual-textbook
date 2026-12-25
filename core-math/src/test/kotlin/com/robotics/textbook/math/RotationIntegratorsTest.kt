@@ -20,10 +20,16 @@ class RotationIntegratorsTest {
         for (i in 0 until 400) {
             val speed = 1.0 + 0.5 * sin(i * 0.05)
             state = engine.step(axis * speed, dt)
+            // Because rotations about a single axis commute, decimation produces zero coning error
+            // at every intermediate sample as well as on window boundaries!
+            assertEquals(
+                "Expected zero coning error at step $i",
+                0.0,
+                state.coningGeodesicErrorRad,
+                1e-11
+            )
         }
 
-        // Because rotations about a single axis commute, decimation produces zero coning error!
-        assertEquals(0.0, state.coningGeodesicErrorRad, 1e-11)
         assertTrue(state.orthogonalityError < 1e-12)
     }
 

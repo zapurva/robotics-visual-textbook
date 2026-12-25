@@ -5,6 +5,10 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Process
+import android.os.SystemClock
 import com.robotics.textbook.diagnostics.CrashStore
 import com.robotics.textbook.math.Mat3
 import com.robotics.textbook.math.SO3
@@ -14,14 +18,17 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Streams hardware Accelerometer, Gyroscope, Magnetometer, and Rotation Vector sensors.
- * Supports optional raw uncalibrated streams (exposing Android's internal bias estimates too)
- * and full-rate per-sample callbacks for high-rate integration, Allan variance, and calibration.
+ * Streams hardware Accelerometer, Gyroscope, Magnetometer, and Rotation Vector sensors
+ * on a dedicated background [HandlerThread] to keep the Android Main Thread responsive.
+ * Supports optional raw uncalibrated streams (exposing Android's internal bias estimates too),
+ * channel filtering, and full-rate per-sample callbacks for integration, Allan variance, and filtering.
  */
 class ImuSensorHub(
     context: Context,
     private val samplingDelay: Int = SensorManager.SENSOR_DELAY_GAME,
     private val useUncalibrated: Boolean = false,
+    private val enabledChannels: Set<ImuSensorChannel> = ImuSensorChannel.entries.toSet(),
+    private val recordHistory: Boolean = false,
     private val onAccelSample: ((timestampNs: Long, accel: Vec3) -> Unit)? = null,
     private val onGyroSample: ((timestampNs: Long, omega: Vec3) -> Unit)? = null,
     private val onMagSample: ((timestampNs: Long, mag: Vec3) -> Unit)? = null
@@ -53,6 +60,11 @@ class ImuSensorHub(
     private val rotSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
         ?: sensorManager.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
 
+    val hasAccel: Boolean = accelSensor != null
+    val hasGyro: Boolean = gyroSensor != null
+    val hasMag: Boolean = magSensor != null
+    val hasRotVec: Boolean = rotSensor != null
+
     val usingUncalibratedGyro: Boolean = gyroSensor?.type == Sensor.TYPE_GYROSCOPE_UNCALIBRATED
     val usingUncalibratedMag: Boolean = magSensor?.type == Sensor.TYPE_MAGNETIC_FIELD_UNCALIBRATED
 
@@ -70,6 +82,10 @@ class ImuSensorHub(
     @Volatile private var latestMag = Vec3(0.0, 25.0, -40.0)
     @Volatile private var latestRot = SO3.IDENTITY
 
+    @Volatile private var receivedAccel = false
+    @Volatile private var receivedGyro = false
+    @Volatile private var receivedMag = false
+
     private var lastAccelNs = 0L
     private var lastGyroNs = 0L
     private var lastMagNs = 0L
@@ -77,77 +93,128 @@ class ImuSensorHub(
     private var gyroHz = 0.0
     private var magHz = 0.0
 
-    private var lastEmitNs = 0L
+    private var lastEmitElapsedNs = 0L
     @Volatile var paused: Boolean = false
+
+    private val lifecycleLock = Any()
+    private var sensorThread: HandlerThread? = null
 
     private val rotMatrixBuf = FloatArray(9)
 
-    private val _snapshot = MutableStateFlow(SensorSnapshot())
+    private val _snapshot = MutableStateFlow(
+        SensorSnapshot(
+            hasAccel = hasAccel,
+            hasGyro = hasGyro,
+            hasMag = hasMag,
+            hasRotVec = hasRotVec
+        )
+    )
     val snapshot: StateFlow<SensorSnapshot> = _snapshot.asStateFlow()
 
     fun start() {
-        val registered = mutableListOf<String>()
-        accelSensor?.let {
-            sensorManager.registerListener(this, it, samplingDelay)
-            registered.add(if (it.type == Sensor.TYPE_ACCELEROMETER_UNCALIBRATED) "Accel(Uncal)" else "Accel")
+        synchronized(lifecycleLock) {
+            if (sensorThread != null) return
+
+            lastAccelNs = 0L
+            lastGyroNs = 0L
+            lastMagNs = 0L
+            lastEmitElapsedNs = 0L
+
+            val thread = HandlerThread("ImuSensorThread", Process.THREAD_PRIORITY_MORE_FAVORABLE)
+            thread.start()
+            sensorThread = thread
+            val handler = Handler(thread.looper)
+
+            val registered = mutableListOf<String>()
+            if (ImuSensorChannel.ACCEL in enabledChannels) {
+                accelSensor?.let {
+                    sensorManager.registerListener(this, it, samplingDelay, handler)
+                    registered.add(if (it.type == Sensor.TYPE_ACCELEROMETER_UNCALIBRATED) "Accel(Uncal)" else "Accel")
+                }
+            }
+            if (ImuSensorChannel.GYRO in enabledChannels) {
+                gyroSensor?.let {
+                    sensorManager.registerListener(this, it, samplingDelay, handler)
+                    registered.add(if (it.type == Sensor.TYPE_GYROSCOPE_UNCALIBRATED) "Gyro(Uncal)" else "Gyro")
+                }
+            }
+            if (ImuSensorChannel.MAG in enabledChannels) {
+                magSensor?.let {
+                    sensorManager.registerListener(this, it, samplingDelay, handler)
+                    registered.add(if (it.type == Sensor.TYPE_MAGNETIC_FIELD_UNCALIBRATED) "Mag(Uncal)" else "Mag")
+                }
+            }
+            if (ImuSensorChannel.ROTATION_VECTOR in enabledChannels) {
+                rotSensor?.let {
+                    sensorManager.registerListener(this, it, samplingDelay, handler)
+                    registered.add("RotVec")
+                }
+            }
+            CrashStore.logInfo("Sensors", "Started listeners on ImuSensorThread (delay=$samplingDelay): ${registered.joinToString(", ")}")
         }
-        gyroSensor?.let {
-            sensorManager.registerListener(this, it, samplingDelay)
-            registered.add(if (it.type == Sensor.TYPE_GYROSCOPE_UNCALIBRATED) "Gyro(Uncal)" else "Gyro")
-        }
-        magSensor?.let {
-            sensorManager.registerListener(this, it, samplingDelay)
-            registered.add(if (it.type == Sensor.TYPE_MAGNETIC_FIELD_UNCALIBRATED) "Mag(Uncal)" else "Mag")
-        }
-        rotSensor?.let {
-            sensorManager.registerListener(this, it, samplingDelay)
-            registered.add("RotVec")
-        }
-        CrashStore.logInfo("Sensors", "Started listeners (delay=$samplingDelay): ${registered.joinToString(", ")}")
     }
 
     fun stop() {
-        sensorManager.unregisterListener(this)
-        CrashStore.logInfo("Sensors", "Stopped listeners")
+        synchronized(lifecycleLock) {
+            val thread = sensorThread ?: return
+            sensorManager.unregisterListener(this)
+            thread.quitSafely()
+            sensorThread = null
+            lastAccelNs = 0L
+            lastGyroNs = 0L
+            lastMagNs = 0L
+            lastEmitElapsedNs = 0L
+            CrashStore.logInfo("Sensors", "Stopped listeners")
+        }
     }
 
     override fun onSensorChanged(event: SensorEvent) {
         if (paused) return
+        val vals = event.values
+        if (vals.size < 3 || !vals[0].isFinite() || !vals[1].isFinite() || !vals[2].isFinite()) return
+
         val ts = event.timestamp
 
         when (event.sensor.type) {
             Sensor.TYPE_ACCELEROMETER, Sensor.TYPE_ACCELEROMETER_UNCALIBRATED -> {
-                val v = Vec3(event.values[0].toDouble(), event.values[1].toDouble(), event.values[2].toDouble())
+                val v = Vec3(vals[0].toDouble(), vals[1].toDouble(), vals[2].toDouble())
                 latestAccel = v
-                accelBuf.add(v)
+                receivedAccel = true
+                if (recordHistory) accelBuf.add(v)
                 accelHz = smoothHz(accelHz, lastAccelNs, ts)
                 lastAccelNs = ts
                 onAccelSample?.invoke(ts, v)
             }
             Sensor.TYPE_GYROSCOPE, Sensor.TYPE_GYROSCOPE_UNCALIBRATED -> {
-                val v = Vec3(event.values[0].toDouble(), event.values[1].toDouble(), event.values[2].toDouble())
-                if (event.sensor.type == Sensor.TYPE_GYROSCOPE_UNCALIBRATED && event.values.size >= 6) {
-                    androidGyroBias = Vec3(event.values[3].toDouble(), event.values[4].toDouble(), event.values[5].toDouble())
+                val v = Vec3(vals[0].toDouble(), vals[1].toDouble(), vals[2].toDouble())
+                if (event.sensor.type == Sensor.TYPE_GYROSCOPE_UNCALIBRATED && vals.size >= 6 &&
+                    vals[3].isFinite() && vals[4].isFinite() && vals[5].isFinite()
+                ) {
+                    androidGyroBias = Vec3(vals[3].toDouble(), vals[4].toDouble(), vals[5].toDouble())
                 }
                 latestGyro = v
-                gyroBuf.add(v)
+                receivedGyro = true
+                if (recordHistory) gyroBuf.add(v)
                 gyroHz = smoothHz(gyroHz, lastGyroNs, ts)
                 lastGyroNs = ts
                 onGyroSample?.invoke(ts, v)
             }
             Sensor.TYPE_MAGNETIC_FIELD, Sensor.TYPE_MAGNETIC_FIELD_UNCALIBRATED -> {
-                val v = Vec3(event.values[0].toDouble(), event.values[1].toDouble(), event.values[2].toDouble())
-                if (event.sensor.type == Sensor.TYPE_MAGNETIC_FIELD_UNCALIBRATED && event.values.size >= 6) {
-                    androidMagBias = Vec3(event.values[3].toDouble(), event.values[4].toDouble(), event.values[5].toDouble())
+                val v = Vec3(vals[0].toDouble(), vals[1].toDouble(), vals[2].toDouble())
+                if (event.sensor.type == Sensor.TYPE_MAGNETIC_FIELD_UNCALIBRATED && vals.size >= 6 &&
+                    vals[3].isFinite() && vals[4].isFinite() && vals[5].isFinite()
+                ) {
+                    androidMagBias = Vec3(vals[3].toDouble(), vals[4].toDouble(), vals[5].toDouble())
                 }
                 latestMag = v
-                magBuf.add(v)
+                receivedMag = true
+                if (recordHistory) magBuf.add(v)
                 magHz = smoothHz(magHz, lastMagNs, ts)
                 lastMagNs = ts
                 onMagSample?.invoke(ts, v)
             }
             Sensor.TYPE_ROTATION_VECTOR, Sensor.TYPE_GAME_ROTATION_VECTOR -> {
-                SensorManager.getRotationMatrixFromVector(rotMatrixBuf, event.values)
+                SensorManager.getRotationMatrixFromVector(rotMatrixBuf, vals)
                 latestRot = SO3(
                     Mat3(
                         rotMatrixBuf[0].toDouble(), rotMatrixBuf[1].toDouble(), rotMatrixBuf[2].toDouble(),
@@ -158,8 +225,9 @@ class ImuSensorHub(
             }
         }
 
-        if (ts - lastEmitNs >= EMIT_INTERVAL_NS) {
-            lastEmitNs = ts
+        val nowElapsedNs = SystemClock.elapsedRealtimeNanos()
+        if (nowElapsedNs - lastEmitElapsedNs >= EMIT_INTERVAL_NS) {
+            lastEmitElapsedNs = nowElapsedNs
             _snapshot.value = SensorSnapshot(
                 accel = latestAccel,
                 gyro = latestGyro,
@@ -168,9 +236,16 @@ class ImuSensorHub(
                 accelHz = accelHz,
                 gyroHz = gyroHz,
                 magHz = magHz,
-                accelHistory = accelBuf.snapshot(),
-                gyroHistory = gyroBuf.snapshot(),
-                magHistory = magBuf.snapshot()
+                accelHistory = if (recordHistory) accelBuf.snapshot() else emptyList(),
+                gyroHistory = if (recordHistory) gyroBuf.snapshot() else emptyList(),
+                magHistory = if (recordHistory) magBuf.snapshot() else emptyList(),
+                hasAccel = hasAccel,
+                hasGyro = hasGyro,
+                hasMag = hasMag,
+                hasRotVec = hasRotVec,
+                hasReceivedAccel = receivedAccel,
+                hasReceivedGyro = receivedGyro,
+                hasReceivedMag = receivedMag
             )
         }
     }
