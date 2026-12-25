@@ -90,6 +90,50 @@ David Allan (1966) solved this by comparing **adjacent cluster averages** of dur
 • **Slope \(0\) (bottom of bucket):** Flicker **Bias Instability** \(B\). Beyond an optimal averaging time \(\tau^*\), averaging longer stops helping because \(1/f\) electronics noise floors the curve at \(\sigma_{A,\min} \approx 0.664\,B\) (on short \(15\text{–}30\text{ s}\) captures, \(\sigma_{A,\min}/0.664\) gives an upper bound on \(B\)).
 • **Slope \(+1/2\) (long \(\tau\)):** **Rate Random Walk** \(K\) (\(\sigma_A(\tau) = K\sqrt{\tau/3}\))—the bias itself wanders away over minutes/hours."""
         ),
+        TextbookBlock.Diagram(
+            svg = """
+                <svg viewBox="0 0 600 240" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system, Roboto, sans-serif">
+                  <rect x="0" y="0" width="600" height="240" rx="10" fill="#0B101B"/>
+                  <rect x="10" y="10" width="580" height="220" rx="8" fill="#131B2E" stroke="#283550"/>
+                  <text x="24" y="29" fill="#38BDF8" font-size="11" font-weight="700" letter-spacing="0.8">CANONICAL ALLAN DEVIATION LOG–LOG PLOT  σ_A(τ)</text>
+                  <!-- Plot frame -->
+                  <line x1="68" y1="42" x2="68" y2="196" stroke="#475569" stroke-width="1.5"/>
+                  <line x1="68" y1="196" x2="564" y2="196" stroke="#475569" stroke-width="1.5"/>
+                  <!-- Vertical decade lines -->
+                  <line x1="150" y1="42" x2="150" y2="196" stroke="#1E293B" stroke-width="1"/>
+                  <line x1="242" y1="42" x2="242" y2="196" stroke="#38BDF8" stroke-width="1.6" stroke-dasharray="4 3"/>
+                  <line x1="340" y1="42" x2="340" y2="196" stroke="#1E293B" stroke-width="1"/>
+                  <line x1="448" y1="42" x2="448" y2="196" stroke="#1E293B" stroke-width="1"/>
+                  <!-- -1/2 ARW asymptote -->
+                  <line x1="90" y1="54" x2="320" y2="169" stroke="#FBBF24" stroke-width="1.8" stroke-dasharray="6 4"/>
+                  <!-- 0 slope Bias Instability floor -->
+                  <line x1="215" y1="164" x2="475" y2="164" stroke="#22C55E" stroke-width="1.8" stroke-dasharray="4 4"/>
+                  <!-- +1/2 RRW asymptote -->
+                  <line x1="370" y1="169" x2="554" y2="77" stroke="#C084FC" stroke-width="1.8" stroke-dasharray="6 4"/>
+                  <!-- Smooth U-bucket curve -->
+                  <path d="M 96 57 L 210 114 Q 290 156 340 162 Q 395 162 440 138 L 548 84" fill="none" stroke="#22D3EE" stroke-width="3" stroke-linecap="round"/>
+                  <!-- Highlight tau = 1s intercept (242, 130) -->
+                  <circle cx="242" cy="130" r="5" fill="#38BDF8" stroke="#0B101B" stroke-width="1.5"/>
+                  <text x="250" y="122" fill="#38BDF8" font-size="11" font-weight="700">τ = 1s → N (ARW)</text>
+                  <!-- Highlight Bias Instability floor -->
+                  <circle cx="340" cy="162" r="4.5" fill="#22C55E" stroke="#0B101B" stroke-width="1.5"/>
+                  <text x="340" y="183" fill="#22C55E" font-size="10.5" font-weight="700" text-anchor="middle">0 slope: 0.664 B  (at τ*)</text>
+                  <!-- Slope callout labels -->
+                  <text x="122" y="96" fill="#FBBF24" font-size="11" font-weight="700">slope −½</text>
+                  <text x="122" y="110" fill="#CBD5E1" font-size="9.5">White Noise (N / √τ)</text>
+                  <text x="454" y="102" fill="#C084FC" font-size="11" font-weight="700">slope +½</text>
+                  <text x="454" y="116" fill="#CBD5E1" font-size="9.5">Bias Walk (K √(τ/3))</text>
+                  <!-- Axis labels -->
+                  <text x="20" y="125" fill="#94A3B8" font-size="10.5" transform="rotate(-90 20 125)" text-anchor="middle">log₁₀ σ_A(τ)</text>
+                  <text x="150" y="212" fill="#94A3B8" font-size="10" text-anchor="middle">10⁻¹ s</text>
+                  <text x="242" y="212" fill="#38BDF8" font-size="10.5" font-weight="700" text-anchor="middle">10⁰ (1s)</text>
+                  <text x="340" y="212" fill="#94A3B8" font-size="10" text-anchor="middle">10¹ s</text>
+                  <text x="448" y="212" fill="#94A3B8" font-size="10" text-anchor="middle">10² s</text>
+                  <text x="540" y="212" fill="#94A3B8" font-size="10" text-anchor="middle">log₁₀ τ</text>
+                </svg>
+            """.trimIndent(),
+            caption = """Canonical Allan deviation bucket: read Angle Random Walk \(N\) where the \(-1/2\) asymptote crosses \(\tau = 1\text{ s}\), Bias Instability \(B\) from the \(0\)-slope floor \(0.664\,B\), and Rate Random Walk \(K\) from the rising \(+1/2\) tail."""
+        ),
         TextbookBlock.Derivation(
             title = "Why White Noise Produces an Exact −1/2 Log–Log Slope",
             steps = listOf(

@@ -161,6 +161,63 @@ Two subtle geometric facts make this ball far richer than ordinary \(\mathbb{R}^
             latex = """R \boxplus \delta\boldsymbol{\phi} \triangleq R\,\mathrm{Exp}(\delta\boldsymbol{\phi}) = R\exp([\delta\boldsymbol{\phi}]_\times), \qquad R_2 \boxminus R_1 \triangleq \mathrm{Log}\!\left(R_1^\top R_2\right) = \log\!\left(R_1^\top R_2\right)^\vee""",
             caption = "Right manifold perturbation and difference. The norm ‖R₂ ⊟ R₁‖ is the exact geodesic angle (shortest rotation) separating R₁ and R₂."
         ),
+        TextbookBlock.Diagram(
+            svg = """
+                <svg viewBox="0 0 600 245" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system, Roboto, sans-serif">
+                  <defs>
+                    <marker id="c2-ac" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#22D3EE"/></marker>
+                    <marker id="c2-aa" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#FBBF24"/></marker>
+                    <marker id="c2-am" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#C084FC"/></marker>
+                  </defs>
+                  <rect x="0" y="0" width="600" height="245" rx="10" fill="#0B101B"/>
+                  <!-- Panel 1: SO(3) Manifold + Tangent Plane -->
+                  <rect x="10" y="10" width="315" height="225" rx="8" fill="#131B2E" stroke="#283550"/>
+                  <text x="22" y="29" fill="#38BDF8" font-size="11" font-weight="700" letter-spacing="0.8">SO(3) MANIFOLD &amp; TANGENT SPACE</text>
+                  <!-- Curved SO(3) surface -->
+                  <path d="M 32 198 C 90 120 225 118 302 192 C 230 218 100 218 32 198 Z" fill="#1B263F" stroke="#38BDF8" stroke-width="1.6" opacity="0.9"/>
+                  <path d="M 65 186 Q 165 135 270 184" fill="none" stroke="#38BDF8" stroke-width="1" stroke-dasharray="3 3" opacity="0.6"/>
+                  <text x="252" y="209" fill="#38BDF8" font-size="11.5" font-weight="700">SO(3)</text>
+                  <!-- Tangent plane at R -->
+                  <polygon points="78,108 214,68 286,102 150,142" fill="#0F172A" fill-opacity="0.82" stroke="#FBBF24" stroke-width="1.4"/>
+                  <text x="206" y="83" fill="#FBBF24" font-size="10.5" font-weight="700">T_R SO(3) ≅ so(3)</text>
+                  <!-- Base point R -->
+                  <circle cx="152" cy="140" r="4.5" fill="#F8FAFC"/>
+                  <text x="137" y="156" fill="#F8FAFC" font-size="11.5" font-weight="700">R</text>
+                  <!-- Tangent vector delta_phi -->
+                  <line x1="152" y1="140" x2="218" y2="108" stroke="#FBBF24" stroke-width="2.4" marker-end="url(#c2-aa)"/>
+                  <text x="172" y="114" fill="#FBBF24" font-size="11" font-weight="700">δφ</text>
+                  <!-- Exp map curving down onto manifold -->
+                  <path d="M 222 108 Q 248 134 234 166" fill="none" stroke="#22D3EE" stroke-width="2" marker-end="url(#c2-ac)"/>
+                  <text x="247" y="139" fill="#22D3EE" font-size="10.5" font-weight="700">Exp</text>
+                  <!-- Target point R boxplus delta_phi -->
+                  <circle cx="231" cy="171" r="4.5" fill="#22D3EE"/>
+                  <text x="180" y="188" fill="#22D3EE" font-size="11" font-weight="700">R ⊞ δφ</text>
+                  <!-- Geodesic arc on manifold -->
+                  <path d="M 155 142 Q 196 150 227 169" fill="none" stroke="#22C55E" stroke-width="2.2"/>
+                  <text x="24" y="224" fill="#94A3B8" font-size="10">Geodesic distance: ‖(R⊞δφ) ⊟ R‖ = ‖δφ‖</text>
+
+                  <!-- Panel 2: pi-ball Antipodal Identification -->
+                  <rect x="335" y="10" width="255" height="225" rx="8" fill="#131B2E" stroke="#283550"/>
+                  <text x="347" y="29" fill="#C084FC" font-size="11" font-weight="700" letter-spacing="0.8">so(3) π-BALL &amp; ANTIPODAL WRAP</text>
+                  <!-- Outer radius-pi sphere -->
+                  <circle cx="462" cy="126" r="72" fill="#0F172A" stroke="#C084FC" stroke-width="1.8" stroke-dasharray="5 3"/>
+                  <ellipse cx="462" cy="126" rx="72" ry="22" fill="none" stroke="#283550" stroke-width="1.2"/>
+                  <circle cx="462" cy="126" r="3.5" fill="#94A3B8"/>
+                  <text x="468" y="122" fill="#94A3B8" font-size="10">0 (I)</text>
+                  <!-- Trajectory vector reaching +pi*u -->
+                  <line x1="462" y1="126" x2="520" y2="88" stroke="#22D3EE" stroke-width="2.4" marker-end="url(#c2-ac)"/>
+                  <circle cx="523" cy="86" r="4.5" fill="#F43F5E"/>
+                  <text x="530" y="83" fill="#F43F5E" font-size="10.5" font-weight="700">+πu</text>
+                  <!-- Antipodal point -pi*u -->
+                  <circle cx="401" cy="166" r="4.5" fill="#22C55E"/>
+                  <text x="366" y="177" fill="#22C55E" font-size="10.5" font-weight="700">−πu</text>
+                  <!-- Teleport dashed line -->
+                  <path d="M 521 89 C 510 148 450 178 407 167" fill="none" stroke="#C084FC" stroke-width="1.7" stroke-dasharray="4 3" marker-end="url(#c2-am)"/>
+                  <text x="462" y="216" fill="#CBD5E1" font-size="10.5" text-anchor="middle">‖φ‖ = π: +πu ≡ −πu (same rotation)</text>
+                </svg>
+            """.trimIndent(),
+            caption = """Left: Exponential and logarithmic maps between curved \(SO(3)\) and its local tangent space \(\mathfrak{so}(3)\). Right: The solid \(\pi\)-ball chart with antipodal boundary gluing \(+\pi\mathbf{u} \sim -\pi\mathbf{u}\)."""
+        ),
         TextbookBlock.Prose(
             """Furthermore, if you track the rotation vector \(\boldsymbol{\phi}(t) = \mathrm{Log}(R(t))\) inside the \(\pi\)-ball as the phone rotates, its time derivative \(\dot{\boldsymbol{\phi}}\) is **not** equal to \(\boldsymbol{\omega}_B\) once \(\theta\) is large! They are linked by the **inverse right Jacobian** \(J_r^{-1}(\boldsymbol{\phi})\):"""
         ),

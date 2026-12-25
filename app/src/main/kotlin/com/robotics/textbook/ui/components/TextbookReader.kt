@@ -17,7 +17,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import com.robotics.textbook.diagnostics.CrashStore
-import org.json.JSONObject
 
 private const val KATEX_ASSET_BASE = "file:///android_asset/katex/"
 
@@ -41,6 +40,7 @@ sealed interface TextbookBlock {
     data class Heading(val number: String, val title: String) : TextbookBlock
     data class Prose(val body: String) : TextbookBlock
     data class Equation(val latex: String, val caption: String? = null) : TextbookBlock
+    data class Diagram(val svg: String, val caption: String? = null) : TextbookBlock
     data class Callout(val kind: CalloutKind, val title: String, val body: String) : TextbookBlock
     data class Derivation(val title: String, val steps: List<DerivationStep>) : TextbookBlock
     data class LabCheckpoint(
@@ -262,6 +262,15 @@ private fun buildChapterHtml(chapter: TextbookChapter): String {
                     append("""</div>""")
                 }
 
+                is TextbookBlock.Diagram -> {
+                    append("""<figure class="diagram-card">""")
+                    append("""<div class="diagram-svg">${block.svg}</div>""")
+                    if (!block.caption.isNullOrBlank()) {
+                        append("""<figcaption class="diagram-caption">${formatRichInline(block.caption)}</figcaption>""")
+                    }
+                    append("""</figure>""")
+                }
+
                 is TextbookBlock.Callout -> {
                     append("""<div class="callout ${block.kind.cssClass}">""")
                     append("""<div class="callout-badge">${block.kind.badge}</div>""")
@@ -287,12 +296,11 @@ private fun buildChapterHtml(chapter: TextbookChapter): String {
                 }
 
                 is TextbookBlock.LabCheckpoint -> {
-                    val jsKey = JSONObject.quote(block.targetLabKey)
                     append("""<div class="lab-card">""")
                     append("""<div class="lab-kicker">INTERACTIVE LAB CHECKPOINT</div>""")
                     append("""<div class="lab-title">${formatRichInline(block.title)}</div>""")
                     append(formatParagraphs(block.prompt))
-                    append("""<button class="lab-btn" onclick='window.TextbookBridge && window.TextbookBridge.openLab($jsKey)'>${escapeHtml(block.buttonLabel)} →</button>""")
+                    append("""<button type="button" class="lab-btn" data-lab-key="${escapeHtml(block.targetLabKey)}">${escapeHtml(block.buttonLabel)} →</button>""")
                     append("""</div>""")
                 }
             }
@@ -653,14 +661,43 @@ private fun buildChapterHtml(chapter: TextbookChapter): String {
               color: #CBD5E1;
               font-size: 13.5px;
             }
+            /* Offline Inline SVG Diagrams */
+            figure.diagram-card {
+              margin: 14px 0 16px 0;
+              background: #0F172A;
+              border: 1px solid #283550;
+              border-radius: 12px;
+              padding: 10px 10px 8px 10px;
+            }
+            .diagram-svg svg {
+              width: 100%;
+              height: auto;
+              display: block;
+            }
+            figcaption.diagram-caption {
+              margin-top: 8px;
+              padding-top: 6px;
+              border-top: 1px solid #1E293B;
+              font-size: 12px;
+              color: #94A3B8;
+            }
           </style>
         </head>
         <body>
           <main id="root">$bodyHtml</main>
           <script>
             document.addEventListener('DOMContentLoaded', function() {
+              var root = document.getElementById('root');
+              if (root) {
+                root.addEventListener('click', function(ev) {
+                  var btn = ev.target && ev.target.closest ? ev.target.closest('button.lab-btn[data-lab-key]') : null;
+                  if (btn && window.TextbookBridge) {
+                    window.TextbookBridge.openLab(btn.getAttribute('data-lab-key'));
+                  }
+                });
+              }
               try {
-                renderMathInElement(document.getElementById('root'), {
+                renderMathInElement(root, {
                   delimiters: [
                     { left: "\\[", right: "\\]", display: true },
                     { left: "\\(", right: "\\)", display: false }
