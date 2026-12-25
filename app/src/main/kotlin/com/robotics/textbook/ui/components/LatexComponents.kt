@@ -203,8 +203,21 @@ fun LatexDocumentView(
                     HeightBridge { px -> heightDp = px.coerceAtLeast(minHeightDp) },
                     "AndroidSize"
                 )
+                tag = fullHtml
                 loadDataWithBaseURL(KATEX_BASE_URL, fullHtml, "text/html", "UTF-8", null)
             }
+        },
+        update = { wv ->
+            if (wv.tag != fullHtml) {
+                wv.tag = fullHtml
+                wv.loadDataWithBaseURL(KATEX_BASE_URL, fullHtml, "text/html", "UTF-8", null)
+            }
+        },
+        onRelease = { wv ->
+            wv.stopLoading()
+            wv.removeJavascriptInterface("AndroidSize")
+            wv.loadUrl("about:blank")
+            wv.destroy()
         }
     )
 }
@@ -242,9 +255,11 @@ fun LatexFormulaCard(
               overflow-y: hidden;
             }
             #eq {
-              display: flex;
-              justify-content: center;
-              align-items: center;
+              display: block;
+              width: max-content;
+              min-width: 100%;
+              box-sizing: border-box;
+              text-align: center;
               padding: 6px 8px;
               min-height: 36px;
               color: #FBBF24;
@@ -339,6 +354,14 @@ fun LatexFormulaCard(
                     webViewRef = this
                     loadDataWithBaseURL(KATEX_BASE_URL, shellHtml, "text/html", "UTF-8", null)
                 }
+            },
+            onRelease = { wv ->
+                webViewRef = null
+                pageReady = false
+                wv.stopLoading()
+                wv.removeJavascriptInterface("AndroidSize")
+                wv.loadUrl("about:blank")
+                wv.destroy()
             }
         )
     }
