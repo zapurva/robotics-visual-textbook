@@ -229,7 +229,7 @@ class ManifoldFiltersTest {
         val expectedFtb = jr * (-dt)
 
         // Compare P_{theta,theta} propagated purely from initial isotropic bias variance sigma_b^2 I
-        val sigmaB = 0.2
+        val sigmaB = 1.0
         val ekf = ErrorStateEkf(gyroNoiseSigma = 0.0, biasWalkSigma = 0.0)
         ekf.reset(
             initialRotation = SO3.IDENTITY,
@@ -247,7 +247,7 @@ class ManifoldFiltersTest {
         )
         assertTrue(
             "Test must distinguish exact Jr(omega*dt) from first-order I_3 approximation",
-            (pThetaAfter - firstOrderApproxP).frobeniusNormSq() > 1e-5
+            (pThetaAfter - firstOrderApproxP).frobeniusNormSq() > 1e-4
         )
     }
 

@@ -56,15 +56,19 @@ class MahonyComplementaryFilter(
         // Magnetometer innovation
         if (useMagnetometer && magBody != null && magBody.norm() > 5.0) {
             val bm = magBody.normalized()
-            val vmHat = rotation.inverse() * StaticAttitudeSolver.magRefEnu(dipAngleRad)
-            val eMag = bm cross vmHat
             if (magYawOnly) {
-                // Project magnetic torque strictly onto world +Z (body vertical z_B = R^T e_z)
-                // so magnetic dip anomalies cannot leak into Roll/Pitch tilt.
-                val zBody = rotation.inverse() * StaticAttitudeSolver.GRAVITY_REF_ENU
-                error += zBody * ((eMag dot zBody) * magWeight)
+                // Project measured magnetic field onto the world ENU horizontal plane so yaw feedback
+                // is invariant to geomagnetic dip angle I and cannot leak into Roll/Pitch tilt.
+                val mW = rotation * bm
+                val hNorm = sqrt(mW.x * mW.x + mW.y * mW.y)
+                if (hNorm > 1e-3) {
+                    val sinYawErr = mW.x / hNorm // ([mW_horiz/|mW_horiz|] x [0,1,0])_z = sin(delta_psi_W)
+                    val zBody = rotation.inverse() * StaticAttitudeSolver.GRAVITY_REF_ENU
+                    error += zBody * (sinYawErr * magWeight)
+                }
             } else {
-                error += eMag * magWeight
+                val vmHat = rotation.inverse() * StaticAttitudeSolver.magRefEnu(dipAngleRad)
+                error += (bm cross vmHat) * magWeight
             }
         }
 
