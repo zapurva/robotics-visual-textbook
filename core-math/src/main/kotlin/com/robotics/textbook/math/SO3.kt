@@ -51,9 +51,10 @@ value class SO3(val matrix: Mat3) {
             return vee * scale
         }
 
-        if (PI - theta < 1e-4) {
+        if (PI - theta < 0.05) {
             // Near pi: extract unit axis from exact symmetric identity
             // 0.5 * (R + R^T) - cos(theta) * I = (1 - cos(theta)) * u * u^T
+            // Using 0.05 rad cutoff avoids dividing by small sin(theta) while denom = 1 - cos(theta) ~ 2.
             val denom = (1.0 - cosTheta).coerceAtLeast(1e-12)
             val xx = ((matrix.m00 - cosTheta) / denom).coerceAtLeast(0.0)
             val yy = ((matrix.m11 - cosTheta) / denom).coerceAtLeast(0.0)
