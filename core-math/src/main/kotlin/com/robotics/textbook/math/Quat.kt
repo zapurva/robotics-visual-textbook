@@ -138,9 +138,7 @@ data class Quat(val w: Double, val x: Double, val y: Double, val z: Double) {
                     val s = sqrt(1.0 + m.m22 - m.m00 - m.m11) * 2.0
                     Quat((m.m10 - m.m01) / s, (m.m02 + m.m20) / s, (m.m12 + m.m21) / s, 0.25 * s)
                 }
-            }.let { q ->
-                if (abs(q.w) < 1e-12) q.normalized() else q.normalized()
-            }
+            }.normalized()
         }
     }
 }

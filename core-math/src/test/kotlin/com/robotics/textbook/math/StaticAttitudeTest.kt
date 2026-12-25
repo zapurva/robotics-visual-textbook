@@ -136,4 +136,26 @@ class StaticAttitudeTest {
         assertTrue(zeroTriad.collinearWarning)
         assertTrue(zeroWahba.collinearWarning)
     }
+
+    @Test
+    fun solveWahbaMultiRejectsInvalidWeightsAndZeroVectors() {
+        val refs = listOf(Vec3.UNIT_X, Vec3.UNIT_Y)
+        val obs = listOf(Vec3.UNIT_X, Vec3.UNIT_Y)
+
+        var threwNeg = false
+        try {
+            StaticAttitudeSolver.solveWahbaMulti(refs, obs, listOf(1.0, -0.5))
+        } catch (_: IllegalArgumentException) {
+            threwNeg = true
+        }
+        assertTrue("Expected negative weight to throw IllegalArgumentException", threwNeg)
+
+        var threwZeroVec = false
+        try {
+            StaticAttitudeSolver.solveWahbaMulti(listOf(Vec3.ZERO, Vec3.UNIT_Y), obs, listOf(1.0, 1.0))
+        } catch (_: IllegalArgumentException) {
+            threwZeroVec = true
+        }
+        assertTrue("Expected zero vector to throw IllegalArgumentException", threwZeroVec)
+    }
 }

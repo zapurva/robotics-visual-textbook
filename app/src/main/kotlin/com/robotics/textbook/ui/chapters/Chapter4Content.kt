@@ -51,10 +51,10 @@ Using Gram–Schmidt via cross products, we build an identical right-handed orth
         ),
         TextbookBlock.Equation(
             latex = """\mathbf{t}_1 = \hat{\mathbf{v}}_1, \qquad \mathbf{t}_2 = \frac{\hat{\mathbf{v}}_1 \times \hat{\mathbf{v}}_2}{\|\hat{\mathbf{v}}_1 \times \hat{\mathbf{v}}_2\|}, \qquad \mathbf{t}_3 = \mathbf{t}_1 \times \mathbf{t}_2, \qquad R_{\text{TRIAD}} = T_W T_B^\top""",
-            caption = "TRIAD constructs right-handed frames T_W = [t_1W, t_2W, t_3W] and T_B = [t_1B, t_2B, t_3B] and maps one directly onto the other."
+            caption = """TRIAD constructs right-handed frames \(T_W = [\mathbf{t}_{1,W}, \mathbf{t}_{2,W}, \mathbf{t}_{3,W}]\) and \(T_B = [\mathbf{t}_{1,B}, \mathbf{t}_{2,B}, \mathbf{t}_{3,B}]\) and maps one directly onto the other."""
         ),
         TextbookBlock.Derivation(
-            title = "Proving R_TRIAD ∈ SO(3) and Why Gravity-Primary TRIAD Ignores Dip Angle I",
+            title = """Proving \(R_{\text{TRIAD}} \in SO(3)\) and Why Gravity-Primary TRIAD Ignores Dip Angle \(I\)""",
             steps = listOf(
                 DerivationStep(
                     prose = """By construction, the columns of \(T_B = [\mathbf{t}_{1,B},\, \mathbf{t}_{2,B},\, \mathbf{t}_{3,B}]\) are mutually perpendicular unit vectors with \(\mathbf{t}_{3,B} = \mathbf{t}_{1,B} \times \mathbf{t}_{2,B}\), so \(T_B \in SO(3)\), and identically \(T_W \in SO(3)\). Since \(SO(3)\) is closed under multiplication and inversion, \(R_{WB} = T_W T_B^\top \in SO(3)\) automatically."""
@@ -83,7 +83,7 @@ Using Gram–Schmidt via cross products, we build an identical right-handed orth
             caption = "Wahba's Problem (1965): find the proper rotation R ∈ SO(3) minimizing weighted squared residuals across any number of sensors."
         ),
         TextbookBlock.Prose(
-            """Because \(R\) is constrained to the **curved manifold \(SO(3)\)**, you cannot just take a Euclidean derivative and set it to zero. Instead, Landis Markley (1988) showed that the **exact global minimum** on \(SO(3)\) is obtained in closed form from a single \(3\times 3\) Singular Value Decomposition (SVD) of the **attitude profile matrix** \(B\):"""
+            """Because \(R\) is constrained to the **curved manifold \(SO(3)\)**, you cannot just take a Euclidean derivative and set it to zero. Instead, Landis Markley (1988) showed that the **exact global minimum** on \(SO(3)\) is obtained in closed form from a single \(3\times 3\) Singular Value Decomposition (SVD) of the **attitude profile matrix** \(B\) (scalar italic \(B \in \mathbb{R}^{3\times 3}\), distinct from the bold magnetic field vector \(\mathbf{B}_B \in \mathbb{R}^3\)):"""
         ),
         TextbookBlock.Equation(
             latex = """B \triangleq \sum_{i=1}^{n} w_i\,\hat{\mathbf{r}}_i \hat{\mathbf{b}}_i^\top = U \Sigma V^\top \implies R_{WB}^* = U \begin{bmatrix} 1 & 0 & 0 \\ 0 & 1 & 0 \\ 0 & 0 & \det(U)\det(V) \end{bmatrix} V^\top""",
@@ -124,7 +124,7 @@ Solving \(U^\top R^* V = Z^*\) yields \(R^* = U\,\mathrm{diag}(1, 1, \det(U)\det
         TextbookBlock.Heading("4.4", "Why Static Attitude Is Not Enough: Setting Up Chapter 5"),
         TextbookBlock.Prose(
             """At this point in the textbook, you have built **two completely independent** attitude estimators from scratch:
-• **Gyroscope Integration (Chapter 2):** \(R_{k+1} = R_k \exp([\boldsymbol{\omega}_k]_\times \Delta t)\). Immune to shakes, linear accelerations, and magnets—silky smooth at high frequencies—but suffers unbounded **low-frequency drift** from bias and Angle Random Walk.
+• **Gyroscope Integration (Chapter 2):** \(R_{k+1} = R_k \mathrm{Exp}(\boldsymbol{\omega}_k \Delta t)\). Immune to shakes, linear accelerations, and magnets—silky smooth at high frequencies—but suffers unbounded **low-frequency drift** from bias and Angle Random Walk.
 • **Static Attitude Determination (Chapter 4):** \(R_{\text{Wahba}}(\mathbf{f}_B, \mathbf{B}_B)\). Zero drift even after 10 hours—anchored to physical truth at low frequencies—but suffers severe **high-frequency corruption** whenever you accelerate the phone (\(\mathbf{a}_W \neq \mathbf{0}\)) or walk past ferromagnetic metal!"""
         ),
         TextbookBlock.Callout(
@@ -134,7 +134,7 @@ Solving \(U^\top R^* V = Z^*\) yields \(R^* = U\,\mathrm{diag}(1, 1, \det(U)\det
         ),
         TextbookBlock.LabCheckpoint(
             title = "Experience Static Jitter vs. Gyro Smoothness Firsthand",
-            prompt = """Open the **Static vs Gyro** lab and tap **Sync Gyro to Static**. First shake the phone briskly side-to-side or walk near a laptop: watch the **Static Wahba** rig jitter wildly as `|‖a‖ − g|` or `ΔI` spikes, while the **Pure Gyro** rig stays razor-smooth! Then set the phone still and notice how static attitude never drifts while pure gyro slowly wanders.""",
+            prompt = """Open the **Static vs Gyro** lab and tap **Sync Gyro to Static**. First shake the phone briskly side-to-side or walk near a laptop: watch the **Static Wahba** rig jitter wildly as `|‖f‖ − g|` or `ΔI` spikes, while the **Pure Gyro** rig stays razor-smooth! Then set the phone still and notice how static attitude never drifts while pure gyro slowly wanders.""",
             buttonLabel = "Launch Static vs Gyro Lab",
             targetLabKey = "static_vs_gyro"
         )
@@ -146,7 +146,7 @@ Solving \(U^\top R^* V = Z^*\) yields \(R^* = U\,\mathrm{diag}(1, 1, \det(U)\det
         ),
         SelfCheckQuestion(
             question = """In Markley's SVD solution \(R^* = U\,\mathrm{diag}(1,1,\det U\det V)\,V^\top\), what happens if you forget the \(\det(U)\det(V)\) sign check and just write \(R = U V^\top\)?""",
-            answer = """When noisy measurements cause \(\det(B) < 0\), the unconstrained orthogonal matrix \(U V^\top\) has \(\det(UV^\top) = -1\): it is a **mirror reflection** (turning your right-handed phone frame inside-out!) rather than a physical rotation in \(SO(3)\). Flipping the sign of the smallest singular vector via \(\det(U)\det(V)\) guarantees the closest valid proper rotation on \(SO(3)\)."""
+            answer = """For 2-vector Wahba (accel + mag), \(B = w_a\hat{\mathbf{r}}_a\hat{\mathbf{b}}_a^\top + w_m\hat{\mathbf{r}}_m\hat{\mathbf{b}}_m^\top\) is the sum of two rank-1 outer products, so \(\operatorname{rank}(B) \le 2\) and \(\det(B) = 0\) identically (\(\sigma_3 = 0\))! Because the third singular vector lies in the nullspace of \(B\), an SVD solver can return it with either sign—making \(\det(UV^\top) = -1\) (a **mirror reflection** that turns the phone inside-out!) even on completely noiseless 2-vector data (and likewise whenever \(\det(B) < 0\) for \(n \ge 3\) noisy vectors). Multiplying by \(\mathrm{diag}(1,1,\det(U)\det(V))\) forces \(\det(R^*) = +1\) on \(SO(3)\)."""
         ),
         SelfCheckQuestion(
             question = """If you have 2 vector observations (accel and mag) with weight \(w_a \gg w_m\) (say \(w_a = 0.999, w_m = 0.001\)), what algorithm does Wahba's SVD converge to?""",

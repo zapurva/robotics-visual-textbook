@@ -11,7 +11,7 @@ val CHAPTER_2_TEXTBOOK = TextbookChapter(
     number = 2,
     title = "Rotations & the SO(3) Manifold",
     subtitle = "Why 3D orientations live on a curved Lie group rather than flat Euclidean space—from first-principles kinematics and gimbal lock to Rodrigues' formula, the π-ball topology, right Jacobians, and BCH coning error.",
-    prerequisites = "Chapter 1 (body vs. world frames, angular velocity ω_B) plus matrix multiplication and Taylor series.",
+    prerequisites = """Chapter 1 (body vs. world frames, angular velocity \(\boldsymbol{\omega}_B\)) plus matrix multiplication and Taylor series.""",
     notation = listOf(
         NotationItem("""SO(3)""", "Special Orthogonal Group: \\(\\{R \\in \\mathbb{R}^{3\\times 3} \\mid R^\\top R = I,\\; \\det R = +1\\}\\)."),
         NotationItem("""\mathfrak{so}(3)""", "Lie algebra of \\(SO(3)\\): the 3D vector space of \\(3\\times 3\\) skew-symmetric matrices \\([\\boldsymbol{\\phi}]_\\times\\)."),
@@ -53,7 +53,7 @@ Your phone ends up in two completely different orientations! **3D rotations do n
             caption = "Fundamental rotational kinematics on SO(3): body-frame angular velocity multiplies on the right."
         ),
         TextbookBlock.Derivation(
-            title = "Deriving so(3) and Ṙ = R[ω_B]_× by differentiating RᵀR = I",
+            title = """Deriving \(\mathfrak{so}(3)\) and \(\dot{R} = R[\boldsymbol{\omega}_B]_\times\) by differentiating \(R^\top R = I\)""",
             steps = listOf(
                 DerivationStep(
                     prose = """For any smooth trajectory \(R(t) \in SO(3)\), the matrix remains orthogonal at every instant \(t\): \(R(t)^\top R(t) = I\). Differentiate both sides using the product rule:""",
@@ -80,7 +80,7 @@ Your phone ends up in two completely different orientations! **3D rotations do n
         ),
         TextbookBlock.Equation(
             latex = """R_{k+1} = R_k\,\mathrm{Exp}(\boldsymbol{\omega}_k \Delta t) = R_k \exp\!\left([\boldsymbol{\omega}_k]_\times \Delta t\right)""",
-            caption = "Exact constant-rate integration step on SO(3). Unlike naive matrix addition R + R[ω]_× Δt, this stays on the manifold to machine precision."
+            caption = """Exact constant-rate integration step on \(SO(3)\). Unlike naive matrix addition \(R + R[\boldsymbol{\omega}]_\times \Delta t\), this stays on the manifold to machine precision."""
         ),
         TextbookBlock.Prose(
             """Remarkably, we do **not** need an infinite power series to compute the \(3\times 3\) matrix exponential \(\mathrm{Exp}(\boldsymbol{\phi}) \triangleq \exp([\boldsymbol{\phi}]_\times)\) where \(\boldsymbol{\phi} = \boldsymbol{\omega}_k \Delta t = \theta\mathbf{u}\). It collapses into a closed-form 3-term expression called **Rodrigues' rotation formula**:"""
@@ -149,7 +149,7 @@ Because the gyroscope measures angular velocity along the phone's *body* axes, w
         ),
 
         // 2.5
-        TextbookBlock.Heading("2.5", "Geometry of so(3): The π-Ball, ⊞/⊟ & Right Jacobian J_r(φ)"),
+        TextbookBlock.Heading("2.5", "Geometry of so(3): The π-Ball, ⊞/⊟ & Right Jacobian"),
         TextbookBlock.Prose(
             """The capitalized **logarithm map** \(\boldsymbol{\phi} = \mathrm{Log}(R) \triangleq \log(R)^\vee = \theta\mathbf{u} \in \mathbb{R}^3\) inverts Rodrigues' formula, mapping every rotation \(R \in SO(3)\) to a single vector inside the **solid 3D ball of radius \(\pi\)** (angles \(0^\circ\) to \(180^\circ\)).
 
@@ -166,10 +166,10 @@ Two subtle geometric facts make this ball far richer than ordinary \(\mathbb{R}^
         ),
         TextbookBlock.Equation(
             latex = """\dot{\boldsymbol{\phi}} = J_r^{-1}(\boldsymbol{\phi})\,\boldsymbol{\omega}_B, \qquad \mathrm{Exp}(\boldsymbol{\phi} + \delta\boldsymbol{\phi}) \approx \mathrm{Exp}(\boldsymbol{\phi})\,\mathrm{Exp}\!\left(J_r(\boldsymbol{\phi})\,\delta\boldsymbol{\phi}\right)""",
-            caption = "The right Jacobian J_r(φ) translates small perturbations in the global rotation vector into local body-frame tangent steps."
+            caption = """The right Jacobian \(J_r(\boldsymbol{\phi})\) translates small perturbations in the global rotation vector into local body-frame tangent steps."""
         ),
         TextbookBlock.Derivation(
-            title = "Closed-form Right Jacobian J_r(φ) and its inverse J_r⁻¹(φ)",
+            title = """Closed-form Right Jacobian \(J_r(\boldsymbol{\phi})\) and its inverse \(J_r^{-1}(\boldsymbol{\phi})\)""",
             steps = listOf(
                 DerivationStep(
                     prose = """For a rotation vector \(\boldsymbol{\phi} = \theta\mathbf{u}\), perturbing \(\boldsymbol{\phi} \to \boldsymbol{\phi} + \delta\boldsymbol{\phi}\) produces a body-frame increment \(J_r(\boldsymbol{\phi})\delta\boldsymbol{\phi}\), where the **right Jacobian** has the closed form:""",
@@ -185,7 +185,7 @@ Two subtle geometric facts make this ball far richer than ordinary \(\mathbb{R}^
             )
         ),
         TextbookBlock.LabCheckpoint(
-            title = "Explore the π-Ball, Antipodal Jumps & J_r⁻¹(φ)",
+            title = """Explore the \(\pi\)-Ball, Antipodal Jumps & \(J_r^{-1}(\boldsymbol{\phi})\)""",
             prompt = """Open the **so(3) π-Ball** lab and tap **Zero Pose**.
 • Rotate steadily around \(+Z\) past \(180^\circ\): watch the cyan arrow \(\boldsymbol{\phi}\) hit the sphere shell and teleport to the opposite pole while **π-Jumps** increments.
 • Stop at \(\theta \approx 120^\circ\), then twist around an axis *perpendicular* to \(\boldsymbol{\phi}\): watch the amber tangent arrow \(\dot{\boldsymbol{\phi}} = J_r^{-1}\boldsymbol{\omega}\) swing at an angle and watch \(\|\dot{\boldsymbol{\phi}} - \boldsymbol{\omega}\|\) spike!""",

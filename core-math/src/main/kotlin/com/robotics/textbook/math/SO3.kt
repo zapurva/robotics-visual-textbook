@@ -112,8 +112,21 @@ value class SO3(val matrix: Mat3) {
         }
     }
 
-    /** Re-projects a slightly drifted 3x3 matrix back onto SO(3) via Gram-Schmidt. */
+    /**
+     * Re-projects a slightly drifted 3x3 matrix back onto SO(3) using isotropic Newton–Schulz
+     * polar iteration R <- 0.5 * R * (3I - R^T R) (avoids biasing toward column 0), with
+     * Gram–Schmidt fallback for severely drifted inputs.
+     */
     fun reorthogonalize(): SO3 {
+        val errSq = (matrix.transpose() * matrix - Mat3.IDENTITY).frobeniusNormSq()
+        if (errSq < 0.25 && matrix.det() > 0.0) {
+            var r = matrix
+            val threeI = Mat3.IDENTITY * 3.0
+            repeat(3) {
+                r = (r * (threeI - r.transpose() * r)) * 0.5
+            }
+            return SO3(r)
+        }
         val c0 = matrix.col0().normalized()
         val c1 = (matrix.col1() - c0 * (c0 dot matrix.col1())).normalized()
         val c2 = c0 cross c1

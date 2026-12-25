@@ -196,9 +196,19 @@ object StaticAttitudeSolver {
             "Need at least 2 matched reference/body vector pairs"
         }
         var b = Mat3.ZERO
+        var weightSum = 0.0
         for (i in worldRefs.indices) {
-            b += worldRefs[i].normalized().outer(bodyObs[i].normalized()) * weights[i]
+            val w = weights[i]
+            require(w.isFinite() && w >= 0.0) { "Wahba weights must be finite and non-negative (index $i: $w)" }
+            val rNorm = worldRefs[i].norm()
+            val bNorm = bodyObs[i].norm()
+            require(rNorm.isFinite() && rNorm > 1e-12 && bNorm.isFinite() && bNorm > 1e-12) {
+                "Wahba vectors must be finite and non-zero (index $i)"
+            }
+            weightSum += w
+            b += (worldRefs[i] / rNorm).outer(bodyObs[i] / bNorm) * w
         }
+        require(weightSum > 0.0) { "At least one Wahba weight must be strictly positive" }
         return LinearAlgebra.closestRotationSO3(b)
     }
 

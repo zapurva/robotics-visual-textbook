@@ -33,11 +33,11 @@ In flat 1D signals, you fuse a high-pass and low-pass sensor with a linear compl
             caption = "Body-frame vector alignment error: zero when predicted vectors R̂ᵀ r̂ match measured vectors b̂."
         ),
         TextbookBlock.Equation(
-            latex = """\hat{\mathbf{b}}_{g,k+1} = \hat{\mathbf{b}}_{g,k} - k_I\,\mathbf{e}\,\Delta t, \qquad \hat{R}_{k+1} = \hat{R}_k \exp\!\left([\tilde{\boldsymbol{\omega}}_k - \hat{\mathbf{b}}_{g,k} + k_P\,\mathbf{e}]_\times \Delta t\right)""",
-            caption = "Mahony PI update on SO(3): k_P gently pulls attitude back toward gravity & north; k_I estimates and cancels persistent gyro bias online."
+            latex = """\hat{\mathbf{b}}_{g,k+1} = \hat{\mathbf{b}}_{g,k} - k_I\,\mathbf{e}\,\Delta t, \qquad \hat{R}_{k+1} = \hat{R}_k\,\mathrm{Exp}\!\left((\tilde{\boldsymbol{\omega}}_k - \hat{\mathbf{b}}_{g,k} + k_P\,\mathbf{e})\,\Delta t\right)""",
+            caption = """Mahony PI update on \(SO(3)\): \(k_P\) gently pulls attitude back toward gravity & north; \(k_I\) estimates and cancels persistent gyro bias online."""
         ),
         TextbookBlock.Derivation(
-            title = "Why the Cross Product b̂ × (R̂ᵀ r̂) Drives Error to Zero on SO(3)",
+            title = """Why the Cross Product \(\hat{\mathbf{b}} \times (\hat{R}^\top \hat{\mathbf{r}})\) Drives Error to Zero on \(SO(3)\)""",
             steps = listOf(
                 DerivationStep(
                     prose = """Let the true orientation differ from our estimate by a small right-perturbation \(R_{\text{true}} = \hat{R}\exp([\delta\boldsymbol{\theta}]_\times)\). Then the ideal body measurement \(\hat{\mathbf{b}} = R_{\text{true}}^\top \hat{\mathbf{r}}\) relates to our prediction \(\hat{\mathbf{v}} = \hat{R}^\top \hat{\mathbf{r}}\) by:""",
@@ -70,14 +70,14 @@ Trying to run a standard EKF directly on a \(3\times 3\) rotation matrix (9 redu
         // 5.3
         TextbookBlock.Heading("5.3", "Prediction, Vector Update & Manifold Reset"),
         TextbookBlock.Prose(
-            """Every gyroscope sample triggers a **Prediction** step propagating the nominal state on \(SO(3)\) and growing the \(6\times 6\) error covariance \(P\) according to your IMU's Allan white noise \(\sigma_g\) and bias random walk \(\sigma_{bg}\):"""
+            """Every gyroscope sample triggers a **Prediction** step propagating the nominal state on \(SO(3)\) and growing the \(6\times 6\) error covariance \(P\) according to your IMU's Chapter 3 Allan white-noise density (\(\sigma_g \equiv N\), ARW) and bias rate-random-walk density (\(\sigma_{bg} \equiv K\), RRW):"""
         ),
         TextbookBlock.Equation(
             latex = """F_x = \begin{bmatrix} \exp(-[\boldsymbol{\omega}]_\times \Delta t) & -I_3\,\Delta t \\ \mathbf{0} & I_3 \end{bmatrix}, \qquad P \leftarrow F_x P F_x^\top + \begin{bmatrix} \sigma_g^2 \Delta t\,I_3 & \mathbf{0} \\ \mathbf{0} & \sigma_{bg}^2 \Delta t\,I_3 \end{bmatrix}""",
-            caption = "ES-EKF prediction step: attitude errors rotate with the body frame and accumulate gyro bias errors −δb_g Δt."
+            caption = """ES-EKF prediction step: attitude errors rotate with the body frame and accumulate gyro bias errors \(-\delta\mathbf{b}_g\,\Delta t\)."""
         ),
         TextbookBlock.Derivation(
-            title = "Deriving the Error-State Dynamics δθ̇ = −[ω]_× δθ − δb_g − η_g",
+            title = """Deriving the Error-State Dynamics \(\delta\dot{\boldsymbol{\theta}} = -[\boldsymbol{\omega}]_\times \delta\boldsymbol{\theta} - \delta\mathbf{b}_g - \boldsymbol{\eta}_g\)""",
             steps = listOf(
                 DerivationStep(
                     prose = """Differentiate \(R_{\text{true}} = \hat{R}\exp([\delta\boldsymbol{\theta}]_\times) \approx \hat{R}(I + [\delta\boldsymbol{\theta}]_\times)\) with respect to time:""",
@@ -104,7 +104,7 @@ Trying to run a standard EKF directly on a \(3\times 3\) rotation matrix (9 redu
             caption = """ES-EKF vector measurement update and manifold injection. Notice how off-diagonal cross-covariance \(P_{\theta b}\) updates gyro bias even though \(H\) has zeros in the bias block!"""
         ),
         TextbookBlock.Derivation(
-            title = "Deriving H = [[v̂]_×, 0], Joseph Covariance Update & ESKF Reset",
+            title = """Deriving \(H = \begin{bmatrix}[\hat{\mathbf{v}}]_\times & \mathbf{0}\end{bmatrix}\), Joseph Covariance Update & ES-EKF Reset""",
             steps = listOf(
                 DerivationStep(
                     prose = """Linearize the unit-vector measurement model \(h(\hat{R}\boxplus\delta\boldsymbol{\theta}) = \exp(-[\delta\boldsymbol{\theta}]_\times)\hat{R}^\top \hat{\mathbf{r}}\) around \(\delta\boldsymbol{\theta} = \mathbf{0}\), letting \(\hat{\mathbf{v}} = \hat{R}^\top \hat{\mathbf{r}}\):""",
