@@ -32,7 +32,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -53,8 +52,10 @@ import com.robotics.textbook.gl.SceneVector
 import com.robotics.textbook.gl.Viewport3D
 import com.robotics.textbook.math.SO3
 import com.robotics.textbook.math.Vec3
+import com.robotics.textbook.sensors.BindSensorHubToLifecycle
 import com.robotics.textbook.sensors.ImuSensorHub
 import com.robotics.textbook.ui.components.LatexFormulaCard
+import com.robotics.textbook.ui.components.SensorAvailabilityBanner
 import com.robotics.textbook.ui.components.SignalPlot
 import com.robotics.textbook.ui.components.TextbookReaderView
 import com.robotics.textbook.ui.theme.LabColors
@@ -71,7 +72,7 @@ private enum class PlotChannel { ACCEL, GYRO, MAG }
 @Composable
 fun Chapter1Screen(onBack: () -> Unit) {
     val context = LocalContext.current
-    val sensorHub = remember { ImuSensorHub(context) }
+    val sensorHub = remember { ImuSensorHub(context, recordHistory = true) }
     val renderer = remember { GlSceneRenderer() }
 
     val snapshot by sensorHub.snapshot.collectAsState()
@@ -85,18 +86,16 @@ fun Chapter1Screen(onBack: () -> Unit) {
     var showSphere by remember { mutableStateOf(true) }
     var selectedPlot by remember { mutableStateOf(PlotChannel.ACCEL) }
 
-    // Stream sensors only while in the interactive 3D Lab tab
-    DisposableEffect(sensorHub, activeTab) {
-        if (activeTab == Chapter1Tab.LAB) {
-            sensorHub.start()
-        }
-        onDispose { sensorHub.stop() }
-    }
+    // Stream sensors only while in the interactive 3D Lab tab AND lifecycle is RESUMED
+    BindSensorHubToLifecycle(
+        sensorHub = sensorHub,
+        enabled = activeTab == Chapter1Tab.LAB
+    )
 
     val vectors = buildList {
-        if (showAccel) add(SceneVector(snapshot.accel / 9.81, 0.98f, 0.75f, 0.14f, inBodyFrame = true))
-        if (showGyro) add(SceneVector(snapshot.gyro / 3.0, 0.13f, 0.83f, 0.93f, inBodyFrame = true))
-        if (showMag) add(SceneVector(snapshot.mag / 50.0, 0.75f, 0.52f, 0.99f, inBodyFrame = true))
+        if (showAccel && sensorHub.hasAccel) add(SceneVector(snapshot.accel / 9.81, 0.98f, 0.75f, 0.14f, inBodyFrame = true))
+        if (showGyro && sensorHub.hasGyro) add(SceneVector(snapshot.gyro / 3.0, 0.13f, 0.83f, 0.93f, inBodyFrame = true))
+        if (showMag && sensorHub.hasMag) add(SceneVector(snapshot.mag / 50.0, 0.75f, 0.52f, 0.99f, inBodyFrame = true))
     }
 
     val sceneState = SceneState(
@@ -225,6 +224,17 @@ fun Chapter1Screen(onBack: () -> Unit) {
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    val missingSensors = buildList {
+                        if (!sensorHub.hasAccel) add("Accelerometer")
+                        if (!sensorHub.hasGyro) add("Gyroscope")
+                        if (!sensorHub.hasMag) add("Magnetometer")
+                    }
+                    if (missingSensors.isNotEmpty()) {
+                        SensorAvailabilityBanner(
+                            message = "Hardware unavailable on this device: ${missingSensors.joinToString(", ")}"
+                        )
+                    }
+
                     // 3D OpenGL ES 3.0 Viewport with HUD overlay
                     Box(
                         modifier = Modifier

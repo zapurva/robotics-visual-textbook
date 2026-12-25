@@ -31,8 +31,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -61,9 +61,12 @@ import com.robotics.textbook.math.MagnetometerCalibrator
 import com.robotics.textbook.math.SO3
 import com.robotics.textbook.math.So3Integrator
 import com.robotics.textbook.math.Vec3
+import com.robotics.textbook.sensors.BindSensorHubToLifecycle
+import com.robotics.textbook.sensors.ImuSensorChannel
 import com.robotics.textbook.sensors.ImuSensorHub
 import com.robotics.textbook.ui.components.AllanPlot
 import com.robotics.textbook.ui.components.LatexFormulaCard
+import com.robotics.textbook.ui.components.SensorAvailabilityBanner
 import com.robotics.textbook.ui.components.TextbookReaderView
 import com.robotics.textbook.ui.theme.LabColors
 import kotlinx.coroutines.Dispatchers
@@ -101,6 +104,12 @@ private data class GyroBiasLabState(
     val calibrating: Boolean = false
 )
 
+private data class MagLiveUiState(
+    val cloud: List<Vec3> = emptyList(),
+    val octants: Int = 0,
+    val latest: Vec3 = Vec3(0.0, 25.0, -40.0)
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Chapter3Screen(onBack: () -> Unit) {
@@ -114,10 +123,9 @@ fun Chapter3Screen(onBack: () -> Unit) {
     var magCapturing by remember { mutableStateOf(false) }
     var magCloudView by remember { mutableStateOf(MagCloudView.RAW) }
     val magRawList = remember { ArrayList<Vec3>(1200) }
-    var magCloudSnapshot by remember { mutableStateOf<List<Vec3>>(emptyList()) }
-    var magOctants by remember { mutableIntStateOf(0) }
+    val magUiFlow = remember { MutableStateFlow(MagLiveUiState()) }
+    val magUi by magUiFlow.collectAsState()
     var magCalibration by remember { mutableStateOf<MagnetometerCalibrationResult?>(null) }
-    var magLatest by remember { mutableStateOf(Vec3(0.0, 25.0, -40.0)) }
 
     // --- Tab 3: Gyro Bias State ---
     var gyroOverlay by remember { mutableStateOf(false) }
@@ -145,13 +153,37 @@ fun Chapter3Screen(onBack: () -> Unit) {
     var allanRecording by remember { mutableStateOf(false) }
     val allanLock = remember { Any() }
     val allanSamples = remember { ArrayList<Vec3>(20_000) }
-    var allanStartNs by remember { mutableStateOf(0L) }
-    var allanLastNs by remember { mutableStateOf(0L) }
+    val allanTiming = remember {
+        object {
+            var startNs = 0L
+            var lastNs = 0L
+        }
+    }
     var allanCountUi by remember { mutableIntStateOf(0) }
     var allanAnalysis by remember { mutableStateOf<AllanAnalysisResult?>(null) }
 
     val magLock = remember { Any() }
-    var lastMagEmitNs = remember { 0L }
+    val magTiming = remember {
+        object {
+            var lastEmitNs = 0L
+        }
+    }
+
+    // Thread-safe volatile mirror of Compose control flags read from ImuSensorThread
+    val sensorFlags = remember {
+        object {
+            @Volatile var activeTab: Chapter3Tab = Chapter3Tab.READ
+            @Volatile var allanRecording: Boolean = false
+            @Volatile var allanChoice: AllanSensorChoice = AllanSensorChoice.GYRO
+            @Volatile var magCapturing: Boolean = false
+        }
+    }
+    SideEffect {
+        sensorFlags.activeTab = activeTab
+        sensorFlags.allanRecording = allanRecording
+        sensorFlags.allanChoice = allanChoice
+        sensorFlags.magCapturing = magCapturing
+    }
 
     // Single raw-uncalibrated high-rate sensor hub shared across Chapter 3 labs
     val sensorHub = remember {
@@ -159,19 +191,25 @@ fun Chapter3Screen(onBack: () -> Unit) {
             context = context,
             samplingDelay = SensorManager.SENSOR_DELAY_FASTEST,
             useUncalibrated = true,
+            enabledChannels = setOf(ImuSensorChannel.ACCEL, ImuSensorChannel.GYRO, ImuSensorChannel.MAG),
+            recordHistory = false,
             onAccelSample = { tsNs, accel ->
-                if (activeTab == Chapter3Tab.ALLAN_DEV && allanRecording && allanChoice == AllanSensorChoice.ACCEL) {
+                if (sensorFlags.activeTab == Chapter3Tab.ALLAN_DEV &&
+                    sensorFlags.allanRecording &&
+                    sensorFlags.allanChoice == AllanSensorChoice.ACCEL
+                ) {
                     synchronized(allanLock) {
                         if (allanSamples.size < 60_000) {
-                            if (allanStartNs == 0L) allanStartNs = tsNs
-                            allanLastNs = tsNs
+                            if (allanTiming.startNs == 0L) allanTiming.startNs = tsNs
+                            allanTiming.lastNs = tsNs
                             allanSamples.add(accel)
                         }
                     }
                 }
             },
             onGyroSample = { tsNs, rawOmega ->
-                if (activeTab == Chapter3Tab.GYRO_BIAS) {
+                val tab = sensorFlags.activeTab
+                if (tab == Chapter3Tab.GYRO_BIAS) {
                     synchronized(gyroLock) {
                         if (gyroRuntime.collecting) {
                             if (gyroRuntime.calStartNs == 0L) gyroRuntime.calStartNs = tsNs
@@ -206,21 +244,25 @@ fun Chapter3Screen(onBack: () -> Unit) {
                             }
                         }
                     }
-                } else if (activeTab == Chapter3Tab.ALLAN_DEV && allanRecording && allanChoice == AllanSensorChoice.GYRO) {
+                } else if (tab == Chapter3Tab.ALLAN_DEV &&
+                    sensorFlags.allanRecording &&
+                    sensorFlags.allanChoice == AllanSensorChoice.GYRO
+                ) {
                     synchronized(allanLock) {
                         if (allanSamples.size < 60_000) {
-                            if (allanStartNs == 0L) allanStartNs = tsNs
-                            allanLastNs = tsNs
+                            if (allanTiming.startNs == 0L) allanTiming.startNs = tsNs
+                            allanTiming.lastNs = tsNs
                             allanSamples.add(rawOmega)
                         }
                     }
                 }
             },
             onMagSample = { tsNs, rawMag ->
-                if (activeTab == Chapter3Tab.MAG_ELLIPSOID) {
+                if (sensorFlags.activeTab == Chapter3Tab.MAG_ELLIPSOID) {
                     var updatedCloud: List<Vec3>? = null
+                    var shouldEmitLatest = false
                     synchronized(magLock) {
-                        if (magCapturing && magRawList.size < 1200) {
+                        if (sensorFlags.magCapturing && magRawList.size < 1200) {
                             // Spatial downsampling: keep points >= 2.2 uT apart for uniform 3D sphere coverage
                             val last = magRawList.lastOrNull()
                             if (last == null || (rawMag - last).norm() >= 2.2) {
@@ -228,14 +270,21 @@ fun Chapter3Screen(onBack: () -> Unit) {
                                 updatedCloud = ArrayList(magRawList)
                             }
                         }
+                        if (tsNs - magTiming.lastEmitNs >= 30_000_000L) {
+                            magTiming.lastEmitNs = tsNs
+                            shouldEmitLatest = true
+                        }
                     }
                     if (updatedCloud != null) {
-                        magCloudSnapshot = updatedCloud!!
-                        magOctants = MagnetometerCalibrator.countOccupiedOctants(updatedCloud!!)
-                    }
-                    if (tsNs - lastMagEmitNs >= 30_000_000L) {
-                        lastMagEmitNs = tsNs
-                        magLatest = rawMag
+                        val cloud = updatedCloud!!
+                        val octants = MagnetometerCalibrator.countOccupiedOctants(cloud)
+                        magUiFlow.value = magUiFlow.value.copy(
+                            cloud = cloud,
+                            octants = octants,
+                            latest = if (shouldEmitLatest) rawMag else magUiFlow.value.latest
+                        )
+                    } else if (shouldEmitLatest) {
+                        magUiFlow.value = magUiFlow.value.copy(latest = rawMag)
                     }
                 }
             }
@@ -245,14 +294,15 @@ fun Chapter3Screen(onBack: () -> Unit) {
     val sensorSnapshot by sensorHub.snapshot.collectAsState()
     val isLabTab = activeTab != Chapter3Tab.READ
 
-    // Stream raw sensors only while in one of the interactive Lab tabs
-    DisposableEffect(sensorHub, isLabTab) {
-        if (isLabTab) {
+    // Stream raw sensors only while in one of the interactive Lab tabs AND RESUMED
+    BindSensorHubToLifecycle(
+        sensorHub = sensorHub,
+        enabled = isLabTab,
+        onBeforeStart = {
             synchronized(gyroLock) { gyroRuntime.lastTsNs = 0L }
-            sensorHub.start()
+            synchronized(magLock) { magTiming.lastEmitNs = 0L }
         }
-        onDispose { sensorHub.stop() }
-    }
+    )
 
     // Periodic off-main-thread Allan deviation computation while recording
     LaunchedEffect(allanRecording, activeTab) {
@@ -260,7 +310,7 @@ fun Chapter3Screen(onBack: () -> Unit) {
             delay(1500)
             val (copy, rateHz) = synchronized(allanLock) {
                 val n = allanSamples.size
-                val dtTotal = ((allanLastNs - allanStartNs) * 1e-9).coerceAtLeast(1e-3)
+                val dtTotal = ((allanTiming.lastNs - allanTiming.startNs) * 1e-9).coerceAtLeast(1e-3)
                 val fs = if (n > 5) (n - 1) / dtTotal else 0.0
                 ArrayList(allanSamples) to fs
             }
@@ -298,8 +348,7 @@ fun Chapter3Screen(onBack: () -> Unit) {
 
     fun clearMagCloud() {
         synchronized(magLock) { magRawList.clear() }
-        magCloudSnapshot = emptyList()
-        magOctants = 0
+        magUiFlow.value = magUiFlow.value.copy(cloud = emptyList(), octants = 0)
         magCalibration = null
         magCloudView = MagCloudView.RAW
     }
@@ -315,10 +364,11 @@ fun Chapter3Screen(onBack: () -> Unit) {
 
     fun clearAllan() {
         allanRecording = false
+        sensorFlags.allanRecording = false
         synchronized(allanLock) {
             allanSamples.clear()
-            allanStartNs = 0L
-            allanLastNs = 0L
+            allanTiming.startNs = 0L
+            allanTiming.lastNs = 0L
         }
         allanCountUi = 0
         allanAnalysis = null
@@ -430,21 +480,32 @@ fun Chapter3Screen(onBack: () -> Unit) {
                 }
 
                 Chapter3Tab.MAG_ELLIPSOID -> {
-                    MagEllipsoidLabView(
-                        renderer = magRenderer,
-                        rawSamples = magCloudSnapshot,
-                        latestRaw = magLatest,
-                        octants = magOctants,
-                        capturing = magCapturing,
-                        cloudView = magCloudView,
-                        calibration = magCalibration,
-                        androidBias = sensorHub.androidMagBias,
-                        onToggleCapture = { magCapturing = !magCapturing },
-                        onSelectView = { magCloudView = it },
-                        onFit = { fitMagEllipsoid() },
-                        onClear = { clearMagCloud() },
-                        modifier = Modifier.weight(1f)
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        if (!sensorHub.hasMag) {
+                            SensorAvailabilityBanner(
+                                message = "No magnetometer detected on this device — ellipsoid calibration requires a 3-axis magnetometer.",
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                            )
+                        }
+                        MagEllipsoidLabView(
+                            renderer = magRenderer,
+                            rawSamples = magUi.cloud,
+                            latestRaw = magUi.latest,
+                            octants = magUi.octants,
+                            capturing = magCapturing,
+                            cloudView = magCloudView,
+                            calibration = magCalibration,
+                            androidBias = sensorHub.androidMagBias,
+                            onToggleCapture = {
+                                magCapturing = !magCapturing
+                                sensorFlags.magCapturing = magCapturing
+                            },
+                            onSelectView = { magCloudView = it },
+                            onFit = { fitMagEllipsoid() },
+                            onClear = { clearMagCloud() },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
 
                 Chapter3Tab.GYRO_BIAS -> {
@@ -468,14 +529,16 @@ fun Chapter3Screen(onBack: () -> Unit) {
                         onSelectChoice = { newChoice ->
                             clearAllan()
                             allanChoice = newChoice
+                            sensorFlags.allanChoice = newChoice
                         },
                         onToggleRecord = {
                             if (allanRecording) {
                                 allanRecording = false
+                                sensorFlags.allanRecording = false
                                 // Trigger final immediate evaluation on stop
                                 val (copy, rateHz) = synchronized(allanLock) {
                                     val n = allanSamples.size
-                                    val dtTotal = ((allanLastNs - allanStartNs) * 1e-9).coerceAtLeast(1e-3)
+                                    val dtTotal = ((allanTiming.lastNs - allanTiming.startNs) * 1e-9).coerceAtLeast(1e-3)
                                     val fs = if (n > 5) (n - 1) / dtTotal else 0.0
                                     ArrayList(allanSamples) to fs
                                 }
@@ -486,6 +549,7 @@ fun Chapter3Screen(onBack: () -> Unit) {
                             } else {
                                 clearAllan()
                                 allanRecording = true
+                                sensorFlags.allanRecording = true
                             }
                         },
                         onClear = { clearAllan() },

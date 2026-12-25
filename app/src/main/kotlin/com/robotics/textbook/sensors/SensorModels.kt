@@ -3,6 +3,13 @@ package com.robotics.textbook.sensors
 import com.robotics.textbook.math.SO3
 import com.robotics.textbook.math.Vec3
 
+enum class ImuSensorChannel {
+    ACCEL,
+    GYRO,
+    MAG,
+    ROTATION_VECTOR
+}
+
 data class Vec3Sample(
     val timestampNs: Long,
     val value: Vec3
@@ -21,7 +28,14 @@ data class SensorSnapshot(
     val magHz: Double = 0.0,
     val accelHistory: List<Vec3> = emptyList(),
     val gyroHistory: List<Vec3> = emptyList(),
-    val magHistory: List<Vec3> = emptyList()
+    val magHistory: List<Vec3> = emptyList(),
+    val hasAccel: Boolean = false,
+    val hasGyro: Boolean = false,
+    val hasMag: Boolean = false,
+    val hasRotVec: Boolean = false,
+    val hasReceivedAccel: Boolean = false,
+    val hasReceivedGyro: Boolean = false,
+    val hasReceivedMag: Boolean = false
 )
 
 /** Fixed-capacity ring buffer for smooth oscilloscope plots without GC churn. */

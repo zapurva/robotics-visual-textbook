@@ -35,11 +35,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -62,6 +60,8 @@ import com.robotics.textbook.math.Chapter2ManifoldEngine
 import com.robotics.textbook.math.ManifoldLabState
 import com.robotics.textbook.math.SO3
 import com.robotics.textbook.math.Vec3
+import com.robotics.textbook.sensors.BindSensorHubToLifecycle
+import com.robotics.textbook.sensors.ImuSensorChannel
 import com.robotics.textbook.sensors.ImuSensorHub
 import com.robotics.textbook.sensors.Vec3RingBuffer
 import com.robotics.textbook.ui.components.LatexFormulaCard
@@ -83,6 +83,11 @@ private enum class CompareLayout(val label: String) {
     OVERLAY("Overlay")
 }
 
+private data class BiasCalUiState(
+    val calibrating: Boolean = false,
+    val sampleCount: Int = 0
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Chapter2Screen(onBack: () -> Unit) {
@@ -99,8 +104,10 @@ fun Chapter2Screen(onBack: () -> Unit) {
     var paused by remember { mutableStateOf(false) }
     var decimationSlider by remember { mutableFloatStateOf(20f) }
 
-    var calibratingBias by remember { mutableStateOf(false) }
-    var biasCount by remember { mutableIntStateOf(0) }
+    val biasCalFlow = remember { MutableStateFlow(BiasCalUiState()) }
+    val biasCalUi by biasCalFlow.collectAsState()
+    val calibratingBias = biasCalUi.calibrating
+    val biasCount = biasCalUi.sampleCount
 
     val highRateHolder = remember {
         object {
@@ -118,6 +125,8 @@ fun Chapter2Screen(onBack: () -> Unit) {
         ImuSensorHub(
             context = context,
             samplingDelay = SensorManager.SENSOR_DELAY_FASTEST,
+            enabledChannels = setOf(ImuSensorChannel.GYRO),
+            recordHistory = false,
             onGyroSample = { tsNs, rawOmega ->
                 synchronized(engine) {
                     if (highRateHolder.collectingBias) {
@@ -127,8 +136,10 @@ fun Chapter2Screen(onBack: () -> Unit) {
                         if (tsNs - highRateHolder.biasStartNs >= 1_000_000_000L && highRateHolder.biasSamples > 10) {
                             engine.gyroBias = highRateHolder.biasSum / highRateHolder.biasSamples.toDouble()
                             highRateHolder.collectingBias = false
-                            calibratingBias = false
-                            biasCount = highRateHolder.biasSamples
+                            biasCalFlow.value = BiasCalUiState(
+                                calibrating = false,
+                                sampleCount = highRateHolder.biasSamples
+                            )
                         }
                     }
 
@@ -170,21 +181,20 @@ fun Chapter2Screen(onBack: () -> Unit) {
             highRateHolder.biasSamples = 0
             highRateHolder.biasStartNs = 0L
             highRateHolder.collectingBias = true
-            calibratingBias = true
-            biasCount = 0
+            biasCalFlow.value = BiasCalUiState(calibrating = true, sampleCount = 0)
         }
     }
 
     val isLabTab = activeTab != Chapter2Tab.READ
 
-    // Stream full-rate gyro only when on one of the interactive Lab tabs
-    DisposableEffect(sensorHub, isLabTab) {
-        if (isLabTab) {
+    // Stream full-rate gyro only when on one of the interactive Lab tabs AND RESUMED
+    BindSensorHubToLifecycle(
+        sensorHub = sensorHub,
+        enabled = isLabTab,
+        onBeforeStart = {
             synchronized(engine) { highRateHolder.lastTsNs = 0L }
-            sensorHub.start()
         }
-        onDispose { sensorHub.stop() }
-    }
+    )
 
     val sceneState = when (activeTab) {
         Chapter2Tab.EULER_VS_SO3 -> {

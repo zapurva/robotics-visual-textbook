@@ -37,7 +37,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -64,12 +64,16 @@ import com.robotics.textbook.math.SO3
 import com.robotics.textbook.math.So3Integrator
 import com.robotics.textbook.math.StaticAttitudeSolver
 import com.robotics.textbook.math.Vec3
+import com.robotics.textbook.sensors.BindSensorHubToLifecycle
+import com.robotics.textbook.sensors.ImuSensorChannel
 import com.robotics.textbook.sensors.ImuSensorHub
 import com.robotics.textbook.ui.components.LatexFormulaCard
+import com.robotics.textbook.ui.components.SensorAvailabilityBanner
 import com.robotics.textbook.ui.components.TextbookReaderView
 import com.robotics.textbook.ui.theme.LabColors
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlin.math.PI
+import kotlin.math.atan2
 import kotlin.math.pow
 
 private enum class Chapter5Tab(val label: String) {
@@ -97,8 +101,28 @@ private data class FusionLabState(
     val fwdEllipse: List<Vec3> = emptyList(),
     val accelInnov: Double = 0.0,
     val magInnov: Double = 0.0,
-    val accelGated: Boolean = false
+    val accelGated: Boolean = false,
+    val magFallbackActive: Boolean = false
 )
+
+/**
+ * Computes the shortest-arc tilt rotation R_WB aligning body specific force [accel]
+ * with world +Z (ENU Up), leaving yaw anchored at 0 when no magnetometer is available.
+ */
+private fun tiltOnlyRotationFromAccel(accel: Vec3): SO3 {
+    val norm = accel.norm()
+    if (norm < 1e-6) return SO3.IDENTITY
+    val fHat = accel / norm
+    val axis = fHat cross Vec3.UNIT_Z
+    val sinAlpha = axis.norm()
+    val cosAlpha = fHat dot Vec3.UNIT_Z
+    return if (sinAlpha < 1e-8) {
+        if (cosAlpha >= 0.0) SO3.IDENTITY else SO3.exp(Vec3(PI, 0.0, 0.0))
+    } else {
+        val alpha = atan2(sinAlpha, cosAlpha)
+        SO3.exp(axis * (alpha / sinAlpha))
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -112,7 +136,6 @@ fun Chapter5Screen(onBack: () -> Unit) {
     var challenger by remember { mutableStateOf(Challenger.MAHONY) }
 
     // Interactive Filter Tuning & Observability Controls
-    var magEnabled by remember { mutableStateOf(true) }
     var accelGateEnabled by remember { mutableStateOf(true) }
     var injectBias by remember { mutableStateOf(false) }
     // Log10 sliders: Q gyro sigma in [0.005..0.25], R meas sigma in [0.02..0.80]
@@ -131,22 +154,75 @@ fun Chapter5Screen(onBack: () -> Unit) {
         object {
             var lastGyroNs = 0L
             var lastEmitNs = 0L
+            var firstAccelNs = 0L
             var latestAccel = Vec3(0.0, 0.0, 9.81)
             var latestMag = Vec3(0.0, 25.0, -40.0)
+            var hasRealAccel = false
+            var hasRealMag = false
             var refDipRad = 30.0 * PI / 180.0
             var initialized = false
+            var magFallbackTriggered = false
+            @Volatile var hasMagHardware = true
             @Volatile var syntheticBiasActive = false
         }
+    }
+
+    fun emitFusionStateLocked() {
+        val staticR = if (runtime.hasRealAccel && runtime.hasRealMag && runtime.latestMag.norm() > 10.0) {
+            StaticAttitudeSolver.solveWahbaSvd(
+                runtime.latestAccel,
+                runtime.latestMag,
+                runtime.refDipRad
+            ).rotation
+        } else if (runtime.hasRealAccel && runtime.latestAccel.norm() > 5.0) {
+            tiltOnlyRotationFromAccel(runtime.latestAccel)
+        } else {
+            SO3.IDENTITY
+        }
+        stateFlow.value = FusionLabState(
+            rEkf = ekf.rotation,
+            rMahony = mahony.rotation,
+            rGyro = pureGyro.rotation,
+            rStatic = staticR,
+            ekfBias = ekf.gyroBias,
+            mahonyBias = mahony.gyroBias,
+            sigmasDeg = ekf.worldAttitudeSigmasDeg(),
+            upEllipse = ekf.uncertaintyEllipseOnSphere(Vec3.UNIT_Z, sphereRadius = 1.04, sigmaScale = 3.0),
+            fwdEllipse = ekf.uncertaintyEllipseOnSphere(Vec3.UNIT_Y, sphereRadius = 1.04, sigmaScale = 3.0),
+            accelInnov = ekf.lastAccelInnovation,
+            magInnov = ekf.lastMagInnovation,
+            accelGated = ekf.accelGatedOut,
+            magFallbackActive = !runtime.hasMagHardware || runtime.magFallbackTriggered
+        )
     }
 
     val sensorHub = remember {
         ImuSensorHub(
             context = context,
             samplingDelay = SensorManager.SENSOR_DELAY_FASTEST,
-            onAccelSample = { _, accel ->
+            enabledChannels = ImuSensorChannel.entries.toSet(),
+            recordHistory = false,
+            onAccelSample = { tsNs, accel ->
                 synchronized(filterLock) {
                     runtime.latestAccel = accel
-                    if (runtime.initialized) {
+                    runtime.hasRealAccel = true
+                    if (runtime.firstAccelNs == 0L) runtime.firstAccelNs = tsNs
+
+                    if (!runtime.initialized && accel.norm() > 5.0) {
+                        val noMagHardware = !runtime.hasMagHardware
+                        val magTimedOut = (tsNs - runtime.firstAccelNs) >= 500_000_000L
+                        if (noMagHardware || magTimedOut) {
+                            val initR = tiltOnlyRotationFromAccel(accel)
+                            ekf.useMagnetometer = false
+                            mahony.useMagnetometer = false
+                            ekf.reset(initialRotation = initR, initAttitudeSigmaRad = 0.12, initBiasSigmaRadPerSec = 0.06)
+                            mahony.reset(initialRotation = initR)
+                            pureGyro.reset(initR)
+                            runtime.magFallbackTriggered = true
+                            runtime.initialized = true
+                            emitFusionStateLocked()
+                        }
+                    } else if (runtime.initialized) {
                         ekf.updateAccelerometer(accel)
                     }
                 }
@@ -154,14 +230,29 @@ fun Chapter5Screen(onBack: () -> Unit) {
             onMagSample = { _, mag ->
                 synchronized(filterLock) {
                     runtime.latestMag = mag
-                    if (!runtime.initialized && runtime.latestAccel.norm() > 5.0 && mag.norm() > 10.0) {
+                    runtime.hasRealMag = true
+                    if (!runtime.initialized &&
+                        runtime.hasRealAccel &&
+                        runtime.latestAccel.norm() > 5.0 &&
+                        mag.norm() > 10.0
+                    ) {
                         runtime.refDipRad = StaticAttitudeSolver.estimateDipAngleRad(runtime.latestAccel, mag)
                         val initR = StaticAttitudeSolver.solveWahbaSvd(runtime.latestAccel, mag, runtime.refDipRad).rotation
                         ekf.reset(initialRotation = initR, initAttitudeSigmaRad = 0.12, initBiasSigmaRadPerSec = 0.06)
                         mahony.reset(initialRotation = initR)
                         pureGyro.reset(initR)
+                        runtime.magFallbackTriggered = false
                         runtime.initialized = true
+                        emitFusionStateLocked()
                     } else if (runtime.initialized) {
+                        if (runtime.magFallbackTriggered &&
+                            runtime.hasRealAccel &&
+                            runtime.latestAccel.norm() > 5.0 &&
+                            mag.norm() > 10.0
+                        ) {
+                            runtime.refDipRad = StaticAttitudeSolver.estimateDipAngleRad(runtime.latestAccel, mag)
+                            runtime.magFallbackTriggered = false
+                        }
                         ekf.updateMagnetometer(mag, runtime.refDipRad)
                     }
                 }
@@ -184,48 +275,42 @@ fun Chapter5Screen(onBack: () -> Unit) {
 
                         if (tsNs - runtime.lastEmitNs >= 25_000_000L) {
                             runtime.lastEmitNs = tsNs
-                            val staticR = StaticAttitudeSolver.solveWahbaSvd(
-                                runtime.latestAccel,
-                                runtime.latestMag,
-                                runtime.refDipRad
-                            ).rotation
-                            stateFlow.value = FusionLabState(
-                                rEkf = ekf.rotation,
-                                rMahony = mahony.rotation,
-                                rGyro = pureGyro.rotation,
-                                rStatic = staticR,
-                                ekfBias = ekf.gyroBias,
-                                mahonyBias = mahony.gyroBias,
-                                sigmasDeg = ekf.worldAttitudeSigmasDeg(),
-                                upEllipse = ekf.uncertaintyEllipseOnSphere(Vec3.UNIT_Z, sphereRadius = 1.04, sigmaScale = 3.0),
-                                fwdEllipse = ekf.uncertaintyEllipseOnSphere(Vec3.UNIT_Y, sphereRadius = 1.04, sigmaScale = 3.0),
-                                accelInnov = ekf.lastAccelInnovation,
-                                magInnov = ekf.lastMagInnovation,
-                                accelGated = ekf.accelGatedOut
-                            )
+                            emitFusionStateLocked()
                         }
                     }
                 }
             }
         )
     }
+    runtime.hasMagHardware = sensorHub.hasMag
+
+    var magEnabled by remember { mutableStateOf(sensorHub.hasMag) }
+    LaunchedEffect(labState.magFallbackActive) {
+        if (labState.magFallbackActive) {
+            magEnabled = false
+        }
+    }
 
     val snapshot by sensorHub.snapshot.collectAsState()
     val isLabTab = activeTab != Chapter5Tab.READ
 
-    DisposableEffect(sensorHub, isLabTab) {
-        if (isLabTab) {
+    BindSensorHubToLifecycle(
+        sensorHub = sensorHub,
+        enabled = isLabTab,
+        onBeforeStart = {
             synchronized(filterLock) { runtime.lastGyroNs = 0L }
-            sensorHub.start()
         }
-        onDispose { sensorHub.stop() }
-    }
+    )
 
     fun resetAllFilters() {
         synchronized(filterLock) {
-            val initR = if (runtime.latestAccel.norm() > 5.0 && runtime.latestMag.norm() > 10.0) {
+            val initR = if (runtime.hasRealAccel && runtime.hasRealMag &&
+                runtime.latestAccel.norm() > 5.0 && runtime.latestMag.norm() > 10.0
+            ) {
                 runtime.refDipRad = StaticAttitudeSolver.estimateDipAngleRad(runtime.latestAccel, runtime.latestMag)
                 StaticAttitudeSolver.solveWahbaSvd(runtime.latestAccel, runtime.latestMag, runtime.refDipRad).rotation
+            } else if (runtime.hasRealAccel && runtime.latestAccel.norm() > 5.0) {
+                tiltOnlyRotationFromAccel(runtime.latestAccel)
             } else {
                 SO3.IDENTITY
             }
@@ -234,6 +319,7 @@ fun Chapter5Screen(onBack: () -> Unit) {
             pureGyro.reset(initR)
             runtime.lastGyroNs = 0L
             runtime.initialized = true
+            emitFusionStateLocked()
         }
     }
 
@@ -244,9 +330,10 @@ fun Chapter5Screen(onBack: () -> Unit) {
         ekf.gyroNoiseSigma = qSigma
         ekf.accelMeasSigma = rSigma
         ekf.magMeasSigma = (rSigma * 1.6).coerceAtLeast(0.03)
-        ekf.useMagnetometer = magEnabled
+        val effectiveMag = magEnabled && sensorHub.hasMag && !runtime.magFallbackTriggered
+        ekf.useMagnetometer = effectiveMag
         ekf.accelGateEnabled = accelGateEnabled
-        mahony.useMagnetometer = magEnabled
+        mahony.useMagnetometer = effectiveMag
         runtime.syntheticBiasActive = injectBias
     }
 
@@ -412,6 +499,12 @@ fun Chapter5Screen(onBack: () -> Unit) {
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    if (!sensorHub.hasMag || labState.magFallbackActive) {
+                        SensorAvailabilityBanner(
+                            message = "No magnetometer detected — running gravity-only tilt estimation (yaw unobservable)."
+                        )
+                    }
+
                     // 3D OpenGL ES 3.0 Viewport
                     Box(
                         modifier = Modifier

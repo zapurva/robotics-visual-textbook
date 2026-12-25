@@ -159,6 +159,13 @@ class DecimatedSo3Integrator(
         return rotation
     }
 
+    /**
+     * Synchronized rotation including the currently accumulating sub-window increment.
+     * Comparing this against [So3Integrator] isolates genuine BCH non-commutativity (coning)
+     * error without mixing in mid-window phase lag.
+     */
+    fun currentPendingRotation(): SO3 = rotation * SO3.exp(pendingDeltaTheta)
+
     fun reset(initial: SO3 = SO3.IDENTITY) {
         rotation = initial
         pendingDeltaTheta = Vec3.ZERO
@@ -230,7 +237,7 @@ class Chapter2ManifoldEngine {
         }
 
         val eEuler = (rE boxminus rS).norm()
-        val eConing = (rC boxminus rS).norm()
+        val eConing = (coarse.currentPendingRotation() boxminus rS).norm()
 
         return ManifoldLabState(
             rSo3 = rS,

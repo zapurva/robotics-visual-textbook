@@ -119,13 +119,37 @@ fun TextbookReaderView(
     )
 }
 
-private val BOLD_REGEX = Regex("""\*\*(.+?)\*\*""")
+private val MATH_INLINE_REGEX = Regex("""\\\(.*?\\\)""", RegexOption.DOT_MATCHES_ALL)
 private val CODE_REGEX = Regex("""`([^`]+)`""")
+private val BOLD_REGEX = Regex("""\*\*(.+?)\*\*""")
+private val ITALIC_REGEX = Regex("""(?<!\*)\*([^*]+?)\*(?!\*)""")
 
 private fun formatRichInline(raw: String): String {
+    val mathTokens = mutableListOf<String>()
+    val codeTokens = mutableListOf<String>()
+
     var s = escapeHtml(raw)
+    // Protect inline KaTeX math and code spans so stars like R^* or Z^* are never parsed as italics
+    s = MATH_INLINE_REGEX.replace(s) { match ->
+        val idx = mathTokens.size
+        mathTokens.add(match.value)
+        "\uE000M${idx}\uE001"
+    }
+    s = CODE_REGEX.replace(s) { match ->
+        val idx = codeTokens.size
+        codeTokens.add("<code>${match.groupValues[1]}</code>")
+        "\uE000C${idx}\uE001"
+    }
+
     s = BOLD_REGEX.replace(s) { "<strong>${it.groupValues[1]}</strong>" }
-    s = CODE_REGEX.replace(s) { "<code>${it.groupValues[1]}</code>" }
+    s = ITALIC_REGEX.replace(s) { "<em>${it.groupValues[1]}</em>" }
+
+    codeTokens.forEachIndexed { idx, html ->
+        s = s.replace("\uE000C${idx}\uE001", html)
+    }
+    mathTokens.forEachIndexed { idx, tex ->
+        s = s.replace("\uE000M${idx}\uE001", tex)
+    }
     return s
 }
 
@@ -198,7 +222,7 @@ private fun buildChapterHtml(chapter: TextbookChapter): String {
 
                 is TextbookBlock.Derivation -> {
                     append("""<details class="derivation">""")
-                    append("""<summary><span class="chev">▸</span><span class="deriv-tag">DERIVATION</span> ${formatRichInline(block.title)}</summary>""")
+                    append("""<summary><span class="chev">▸</span><span class="deriv-tag">DERIVATION</span><span class="summary-text">${formatRichInline(block.title)}</span></summary>""")
                     append("""<div class="deriv-body">""")
                     block.steps.forEachIndexed { idx, step ->
                         append("""<div class="deriv-step">""")
@@ -230,7 +254,7 @@ private fun buildChapterHtml(chapter: TextbookChapter): String {
             append("""<p class="muted">Pause and reason through each question before tapping to reveal the answer.</p>""")
             chapter.selfChecks.forEachIndexed { idx, q ->
                 append("""<details class="self-check">""")
-                append("""<summary><span class="chev">▸</span><strong>Q${idx + 1}.</strong> ${formatRichInline(q.question)}</summary>""")
+                append("""<summary><span class="chev">▸</span><span class="q-num">Q${idx + 1}.</span><span class="summary-text">${formatRichInline(q.question)}</span></summary>""")
                 append("""<div class="check-answer">""")
                 append(formatParagraphs(q.answer))
                 append("""</div></details>""")
@@ -445,7 +469,7 @@ private fun buildChapterHtml(chapter: TextbookChapter): String {
               font-weight: 600;
               font-size: 13.5px;
               display: flex;
-              align-items: baseline;
+              align-items: flex-start;
               gap: 8px;
               user-select: none;
               -webkit-tap-highlight-color: transparent;
@@ -456,9 +480,16 @@ private fun buildChapterHtml(chapter: TextbookChapter): String {
               color: #FBBF24;
               transition: transform 0.15s ease;
               font-size: 13px;
+              flex-shrink: 0;
+              margin-top: 2px;
             }
             details[open] .chev {
               transform: rotate(90deg);
+            }
+            .summary-text {
+              flex: 1;
+              min-width: 0;
+              overflow-wrap: break-word;
             }
             .deriv-tag {
               background: rgba(251, 191, 36, 0.15);
@@ -469,6 +500,7 @@ private fun buildChapterHtml(chapter: TextbookChapter): String {
               padding: 2px 6px;
               border-radius: 4px;
               flex-shrink: 0;
+              margin-top: 2px;
             }
             .deriv-body {
               padding: 4px 14px 14px 14px;
@@ -537,6 +569,7 @@ private fun buildChapterHtml(chapter: TextbookChapter): String {
               border-left: 4px solid #10B981;
               border-radius: 12px;
               margin: 10px 0;
+              overflow: hidden;
             }
             details.self-check summary {
               list-style: none;
@@ -545,12 +578,18 @@ private fun buildChapterHtml(chapter: TextbookChapter): String {
               color: #F8FAFC;
               font-size: 13.5px;
               display: flex;
-              align-items: baseline;
+              align-items: flex-start;
               gap: 8px;
+              user-select: none;
               -webkit-tap-highlight-color: transparent;
             }
             details.self-check summary::-webkit-details-marker { display: none; }
             details.self-check .chev { color: #10B981; }
+            .q-num {
+              font-weight: 700;
+              color: #F1F5F9;
+              flex-shrink: 0;
+            }
             .check-answer {
               padding: 10px 14px 6px 14px;
               border-top: 1px solid #1E293B;

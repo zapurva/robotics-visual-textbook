@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -53,7 +54,11 @@ fun AllanPlot(
             .border(1.dp, LabColors.Border, shape)
             .padding(12.dp)
     ) {
-        if (analysis == null || analysis.points.size < 2) {
+        val pts = analysis?.points.orEmpty()
+        val validTaus = pts.map { it.tauSec }.filter { it.isFinite() && it > 1e-12 }
+        val allAdevs = pts.flatMap { listOf(it.adevX, it.adevY, it.adevZ) }.filter { it.isFinite() && it > 1e-12 }
+
+        if (analysis == null || validTaus.size < 2 || allAdevs.isEmpty()) {
             Column(
                 modifier = Modifier.align(Alignment.Center),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -74,13 +79,13 @@ fun AllanPlot(
             return@Box
         }
 
-        val pts = analysis.points
-        val minLogTau = floor(log10(pts.first().tauSec.coerceAtLeast(1e-4)))
-        val maxLogTau = ceil(log10(pts.last().tauSec.coerceAtLeast(1e-3))).coerceAtLeast(minLogTau + 1.0)
+        val minLogTau = floor(log10(validTaus.min().coerceAtLeast(1e-4))).coerceIn(-6.0, 12.0)
+        val maxLogTau = ceil(log10(validTaus.max().coerceAtLeast(1e-3)))
+            .coerceIn(minLogTau + 1.0, minLogTau + 20.0)
 
-        val allAdevs = pts.flatMap { listOf(it.adevX, it.adevY, it.adevZ) }.filter { it > 1e-12 }
-        val minLogY = floor(log10((allAdevs.minOrNull() ?: 1e-5))).coerceAtMost(-1.0)
-        val maxLogY = ceil(log10((allAdevs.maxOrNull() ?: 1e-1))).coerceAtLeast(minLogY + 1.0)
+        val minLogY = floor(log10(allAdevs.min())).coerceAtMost(-1.0).coerceIn(-12.0, 12.0)
+        val maxLogY = ceil(log10(allAdevs.max()))
+            .coerceIn(minLogY + 1.0, minLogY + 20.0)
 
         Canvas(
             modifier = Modifier
@@ -96,53 +101,70 @@ fun AllanPlot(
                 return frac * w
             }
 
-            fun mapY(adev: Double): Float {
+            fun mapYRaw(adev: Double): Float {
                 val ly = log10(adev.coerceAtLeast(1e-12))
-                val frac = ((ly - minLogY) / (maxLogY - minLogY)).toFloat().coerceIn(0f, 1f)
+                val frac = ((ly - minLogY) / (maxLogY - minLogY)).toFloat()
                 return h * (1f - frac)
             }
 
-            // Decade gridlines
-            var lx = minLogTau
-            while (lx <= maxLogTau + 0.01) {
-                val x = ((lx - minLogTau) / (maxLogTau - minLogTau)).toFloat() * w
+            fun mapY(adev: Double): Float = mapYRaw(adev).coerceIn(0f, h)
+
+            // Decade gridlines (bounded integer loops prevent hangs on extreme/non-finite data)
+            for (lxInt in minLogTau.toInt()..maxLogTau.toInt()) {
+                val x = ((lxInt.toDouble() - minLogTau) / (maxLogTau - minLogTau)).toFloat() * w
                 drawLine(LabColors.Border.copy(alpha = 0.55f), Offset(x, 0f), Offset(x, h), strokeWidth = 1f)
-                lx += 1.0
             }
-            var ly = minLogY
-            while (ly <= maxLogY + 0.01) {
-                val y = h * (1f - ((ly - minLogY) / (maxLogY - minLogY)).toFloat())
+            for (lyInt in minLogY.toInt()..maxLogY.toInt()) {
+                val y = h * (1f - ((lyInt.toDouble() - minLogY) / (maxLogY - minLogY)).toFloat())
                 drawLine(LabColors.Border.copy(alpha = 0.55f), Offset(0f, y), Offset(w, y), strokeWidth = 1f)
-                ly += 1.0
             }
 
             // Dashed theoretical -1/2 white-noise slope reference line: sigma(tau) = N_mean / sqrt(tau)
+            // Drawn unclamped inside clipRect so the geometric -1/2 slope is never distorted at axis borders.
             val meanN = (analysis.whiteNoiseDensity.x + analysis.whiteNoiseDensity.y + analysis.whiteNoiseDensity.z) / 3.0
-            if (meanN > 1e-12) {
+            if (meanN.isFinite() && meanN > 1e-12) {
                 val tauStart = 10.0.pow(minLogTau)
                 val tauEnd = 10.0.pow(maxLogTau)
                 val yStart = meanN / kotlin.math.sqrt(tauStart)
                 val yEnd = meanN / kotlin.math.sqrt(tauEnd)
-                drawLine(
-                    color = LabColors.Accel.copy(alpha = 0.75f),
-                    start = Offset(mapX(tauStart), mapY(yStart)),
-                    end = Offset(mapX(tauEnd), mapY(yEnd)),
-                    strokeWidth = 2.2f,
-                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
-                )
+                if (yStart.isFinite() && yEnd.isFinite() && yStart > 0.0 && yEnd > 0.0) {
+                    clipRect {
+                        drawLine(
+                            color = LabColors.Accel.copy(alpha = 0.75f),
+                            start = Offset(mapX(tauStart), mapYRaw(yStart)),
+                            end = Offset(mapX(tauEnd), mapYRaw(yEnd)),
+                            strokeWidth = 2.2f,
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
+                        )
+                    }
+                }
             }
 
-            // X / Y / Z curves
+            // X / Y / Z curves (skip non-finite / non-positive samples cleanly)
             fun drawAxis(selector: (com.robotics.textbook.math.AllanPoint) -> Double, color: Color) {
                 val path = Path()
-                pts.forEachIndexed { idx, p ->
-                    val x = mapX(p.tauSec)
-                    val y = mapY(selector(p))
-                    if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
-                }
-                drawPath(path = path, color = color, style = Stroke(width = 3.2f))
+                var started = false
+                val validOffsets = ArrayList<Offset>(pts.size)
                 pts.forEach { p ->
-                    drawCircle(color = color, radius = 3.5f, center = Offset(mapX(p.tauSec), mapY(selector(p))))
+                    val v = selector(p)
+                    if (p.tauSec.isFinite() && p.tauSec > 1e-12 && v.isFinite() && v > 1e-12) {
+                        val pt = Offset(mapX(p.tauSec), mapY(v))
+                        validOffsets.add(pt)
+                        if (!started) {
+                            path.moveTo(pt.x, pt.y)
+                            started = true
+                        } else {
+                            path.lineTo(pt.x, pt.y)
+                        }
+                    } else {
+                        started = false
+                    }
+                }
+                if (validOffsets.size >= 2) {
+                    drawPath(path = path, color = color, style = Stroke(width = 3.2f))
+                }
+                validOffsets.forEach { pt ->
+                    drawCircle(color = color, radius = 3.5f, center = pt)
                 }
             }
 

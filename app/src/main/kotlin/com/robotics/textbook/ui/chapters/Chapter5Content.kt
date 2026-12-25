@@ -101,7 +101,7 @@ Trying to run a standard EKF directly on a \(3\times 3\) rotation matrix (9 redu
         ),
         TextbookBlock.Equation(
             latex = """H = \begin{bmatrix} [\hat{\mathbf{v}}]_\times & \mathbf{0}_{3\times 3} \end{bmatrix}, \qquad K = P H^\top (H P H^\top + R_{\text{meas}})^{-1}, \qquad \hat{R} \leftarrow \hat{R} \boxplus \delta\hat{\boldsymbol{\theta}}""",
-            caption = "ES-EKF vector measurement update and manifold injection. Notice how off-diagonal cross-covariance P_{θ,b} updates gyro bias even though H has zeros in the bias block!"
+            caption = """ES-EKF vector measurement update and manifold injection. Notice how off-diagonal cross-covariance \(P_{\theta b}\) updates gyro bias even though \(H\) has zeros in the bias block!"""
         ),
         TextbookBlock.Derivation(
             title = "Deriving H = [[v̂]_×, 0], Joseph Covariance Update & ESKF Reset",
