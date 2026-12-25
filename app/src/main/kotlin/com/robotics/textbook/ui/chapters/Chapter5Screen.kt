@@ -18,10 +18,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -70,9 +68,11 @@ import com.robotics.textbook.ui.components.LatexFormulaCard
 import com.robotics.textbook.ui.components.SensorAvailabilityBanner
 import com.robotics.textbook.ui.components.TextbookReaderView
 import com.robotics.textbook.ui.theme.LabColors
+import com.robotics.textbook.ui.theme.LabIcons
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.pow
+import java.util.Locale
 
 private enum class Chapter5Tab(val label: String) {
     READ("Read"),
@@ -366,7 +366,7 @@ fun Chapter5Screen(
                             text = when {
                                 !isLabTab -> "Standalone Textbook • Track 1 Finale"
                                 paused -> "PAUSED — Drag to inspect 3D"
-                                else -> "LIVE • ES-EKF ${"%.0f".format(snapshot.gyroHz)} Hz"
+                                else -> "LIVE • ES-EKF ${"%.0f".format(Locale.US, snapshot.gyroHz)} Hz"
                             },
                             color = if (isLabTab && paused) LabColors.Accel else LabColors.TextSecondary,
                             fontSize = 11.sp,
@@ -387,13 +387,13 @@ fun Chapter5Screen(
                             if (!paused) synchronized(filterLock) { vm.lastGyroNs = 0L }
                         }) {
                             Icon(
-                                if (paused) Icons.Default.PlayArrow else Icons.Default.Pause,
+                                if (paused) Icons.Default.PlayArrow else LabIcons.Pause,
                                 contentDescription = if (paused) "Resume" else "Pause",
                                 tint = if (paused) LabColors.Accel else LabColors.TextPrimary
                             )
                         }
                         IconButton(onClick = { resetAllFilters() }) {
-                            Icon(Icons.Default.RestartAlt, contentDescription = "Reset Filters")
+                            Icon(LabIcons.RestartAlt, contentDescription = "Reset Filters")
                         }
                         IconButton(onClick = { renderer.camera.reset() }) {
                             Icon(Icons.Default.Refresh, contentDescription = "Reset Camera")
@@ -434,7 +434,7 @@ fun Chapter5Screen(
                             .clip(RoundedCornerShape(7.dp))
                             .background(if (selected) LabColors.Accent else Color.Transparent)
                             .clickable { activeTab = tab }
-                            .padding(vertical = 8.dp),
+                            .padding(horizontal = 4.dp, vertical = 10.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -442,7 +442,8 @@ fun Chapter5Screen(
                             color = if (selected) LabColors.Background else LabColors.TextSecondary,
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold,
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -520,14 +521,14 @@ fun Chapter5Screen(
                             if (labState.accelGated) {
                                 Text(
                                     text = "ACCEL SHOCK GATED",
-                                    color = LabColors.TextPrimary,
+                                    color = LabColors.Background,
                                     fontSize = 10.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     fontFamily = FontFamily.Monospace,
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
                                         .padding(10.dp)
-                                        .background(LabColors.Accel.copy(alpha = 0.9f), RoundedCornerShape(8.dp))
+                                        .background(LabColors.Accel.copy(alpha = 0.95f), RoundedCornerShape(8.dp))
                                         .padding(horizontal = 8.dp, vertical = 4.dp)
                                 )
                             }
@@ -594,7 +595,7 @@ fun Chapter5Screen(
                                                         .background(if (sel) LabColors.Accel.copy(alpha = 0.2f) else LabColors.Background)
                                                         .border(1.dp, if (sel) LabColors.Accel else LabColors.Border, RoundedCornerShape(8.dp))
                                                         .clickable { challenger = c }
-                                                        .padding(vertical = 7.dp),
+                                                        .padding(horizontal = 3.dp, vertical = 10.dp),
                                                     contentAlignment = Alignment.Center
                                                 ) {
                                                     Text(
@@ -602,7 +603,8 @@ fun Chapter5Screen(
                                                         color = if (sel) LabColors.Accel else LabColors.TextSecondary,
                                                         fontSize = 10.5.sp,
                                                         fontWeight = FontWeight.SemiBold,
-                                                        maxLines = 1
+                                                        maxLines = 1,
+                                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                                                     )
                                                 }
                                             }
@@ -610,9 +612,9 @@ fun Chapter5Screen(
                                     }
 
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        StatReadout("Split Angle", "${"%.2f".format(splitDeg)}°", if (splitDeg > 8.0) LabColors.Accel else LabColors.Success)
-                                        StatReadout("Accel Innov", "${"%.3f".format(labState.accelInnov)}", LabColors.Gyro)
-                                        StatReadout("Mag Innov", "${"%.3f".format(labState.magInnov)}", LabColors.Mag)
+                                        StatReadout("Split Angle", "${"%.2f".format(Locale.US, splitDeg)}°", if (splitDeg > 8.0) LabColors.Accel else LabColors.Success)
+                                        StatReadout("Accel Innov", "${"%.3f".format(Locale.US, labState.accelInnov)}", LabColors.Gyro)
+                                        StatReadout("Mag Innov", "${"%.3f".format(Locale.US, labState.magInnov)}", LabColors.Mag)
                                     }
 
                                     // Online Gyro Bias Estimation Readout
@@ -631,13 +633,13 @@ fun Chapter5Screen(
                                             fontWeight = FontWeight.SemiBold
                                         )
                                         Text(
-                                            text = "ES-EKF b̂_g = (${"%+.3f".format(labState.ekfBias.x)}, ${"%+.3f".format(labState.ekfBias.y)}, ${"%+.3f".format(labState.ekfBias.z)})",
+                                            text = "ES-EKF b̂_g = (${"%+.3f".format(Locale.US, labState.ekfBias.x)}, ${"%+.3f".format(Locale.US, labState.ekfBias.y)}, ${"%+.3f".format(Locale.US, labState.ekfBias.z)})",
                                             color = LabColors.Accent,
                                             fontSize = 11.sp,
                                             fontFamily = FontFamily.Monospace
                                         )
                                         Text(
-                                            text = "Mahony b̂_g = (${"%+.3f".format(labState.mahonyBias.x)}, ${"%+.3f".format(labState.mahonyBias.y)}, ${"%+.3f".format(labState.mahonyBias.z)})",
+                                            text = "Mahony b̂_g = (${"%+.3f".format(Locale.US, labState.mahonyBias.x)}, ${"%+.3f".format(Locale.US, labState.mahonyBias.y)}, ${"%+.3f".format(Locale.US, labState.mahonyBias.z)})",
                                             color = LabColors.Accel,
                                             fontSize = 11.sp,
                                             fontFamily = FontFamily.Monospace
@@ -671,11 +673,11 @@ fun Chapter5Screen(
                                     val yaw3 = labState.sigmasDeg.z * 3.0
 
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        StatReadout("Tilt-E 3σ", "${"%.1f".format(tiltE3)}°", LabColors.Success)
-                                        StatReadout("Tilt-N 3σ", "${"%.1f".format(tiltN3)}°", LabColors.Success)
+                                        StatReadout("Tilt-E 3σ", "${"%.1f".format(Locale.US, tiltE3)}°", LabColors.Success)
+                                        StatReadout("Tilt-N 3σ", "${"%.1f".format(Locale.US, tiltN3)}°", LabColors.Success)
                                         StatReadout(
                                             "Yaw 3σ",
-                                            "${"%.1f".format(yaw3)}°",
+                                            "${"%.1f".format(Locale.US, yaw3)}°",
                                             if (!magEnabled && yaw3 > 12.0) LabColors.Danger else LabColors.Accel
                                         )
                                     }
@@ -729,7 +731,7 @@ fun Chapter5Screen(
                                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                             Text("Process Noise Q (σ_g)", color = LabColors.TextSecondary, fontSize = 11.5.sp)
-                                            Text("${"%.3f".format(qSigma)} rad/√s", color = LabColors.Gyro, fontSize = 11.5.sp, fontFamily = FontFamily.Monospace)
+                                            Text("${"%.3f".format(Locale.US, qSigma)} rad/√s", color = LabColors.Gyro, fontSize = 11.5.sp, fontFamily = FontFamily.Monospace)
                                         }
                                         Slider(
                                             value = qLogSlider,
@@ -742,7 +744,7 @@ fun Chapter5Screen(
                                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                             Text("Measurement Noise R (σ_meas)", color = LabColors.TextSecondary, fontSize = 11.5.sp)
-                                            Text("${"%.3f".format(rSigma)}", color = LabColors.Accel, fontSize = 11.5.sp, fontFamily = FontFamily.Monospace)
+                                            Text("${"%.3f".format(Locale.US, rSigma)}", color = LabColors.Accel, fontSize = 11.5.sp, fontFamily = FontFamily.Monospace)
                                         }
                                         Slider(
                                             value = rLogSlider,

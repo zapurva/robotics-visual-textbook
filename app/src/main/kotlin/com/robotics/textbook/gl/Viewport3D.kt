@@ -38,24 +38,30 @@ fun Viewport3D(
             setEGLContextClientVersion(3)
             setEGLConfigChooser(8, 8, 8, 8, 24, 0)
             setRenderer(renderer)
-            renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
+            renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
         }
     }
 
     SideEffect {
         renderer.sceneState = sceneState
+        glView.requestRender()
     }
 
-    DisposableEffect(lifecycleOwner, glView) {
+    DisposableEffect(lifecycleOwner, glView, renderer) {
+        renderer.camera.onChanged = { glView.requestRender() }
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> glView.onResume()
+                Lifecycle.Event.ON_RESUME -> {
+                    glView.onResume()
+                    glView.requestRender()
+                }
                 Lifecycle.Event.ON_PAUSE -> glView.onPause()
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
+            renderer.camera.onChanged = null
             lifecycleOwner.lifecycle.removeObserver(observer)
             glView.onPause()
         }

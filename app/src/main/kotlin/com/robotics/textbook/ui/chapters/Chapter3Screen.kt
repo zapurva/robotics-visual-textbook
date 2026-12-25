@@ -19,7 +19,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -66,8 +65,10 @@ import com.robotics.textbook.ui.components.LatexFormulaCard
 import com.robotics.textbook.ui.components.SensorAvailabilityBanner
 import com.robotics.textbook.ui.components.TextbookReaderView
 import com.robotics.textbook.ui.theme.LabColors
+import com.robotics.textbook.ui.theme.LabIcons
 import kotlinx.coroutines.delay
 import kotlin.math.PI
+import java.util.Locale
 
 private enum class Chapter3Tab(val label: String) {
     READ("Read"),
@@ -252,6 +253,23 @@ fun Chapter3Screen(
         }
     )
 
+    // Automatically finalize Allan recording or cancel active gyro-bias calibration when switching tabs
+    LaunchedEffect(activeTab) {
+        if (activeTab != Chapter3Tab.ALLAN_DEV && allanRecording) {
+            allanRecording = false
+            sensorFlags.allanRecording = false
+            vm.evaluateAllanAsync(minSamples = 30)
+        }
+        if (activeTab != Chapter3Tab.GYRO_BIAS) {
+            synchronized(vm.gyroLock) {
+                if (vm.gyroCollecting) {
+                    vm.gyroCollecting = false
+                    vm.gyroStateFlow.value = vm.gyroStateFlow.value.copy(calibrating = false)
+                }
+            }
+        }
+    }
+
     // Periodic off-main-thread Allan deviation computation while recording
     LaunchedEffect(allanRecording, activeTab) {
         while (allanRecording && activeTab == Chapter3Tab.ALLAN_DEV) {
@@ -310,8 +328,8 @@ fun Chapter3Screen(
                         Text(
                             text = when (activeTab) {
                                 Chapter3Tab.READ -> "Standalone Textbook • Tap derivations to expand"
-                                Chapter3Tab.MAG_ELLIPSOID -> if (sensorHub.usingUncalibratedMag) "RAW Uncalibrated Mag • ${"%.0f".format(sensorSnapshot.magHz)} Hz" else "Magnetometer • ${"%.0f".format(sensorSnapshot.magHz)} Hz"
-                                Chapter3Tab.GYRO_BIAS -> if (sensorHub.usingUncalibratedGyro) "RAW Uncalibrated Gyro • ${"%.0f".format(sensorSnapshot.gyroHz)} Hz" else "Gyroscope • ${"%.0f".format(sensorSnapshot.gyroHz)} Hz"
+                                Chapter3Tab.MAG_ELLIPSOID -> if (sensorHub.usingUncalibratedMag) "RAW Uncalibrated Mag • ${"%.0f".format(Locale.US, sensorSnapshot.magHz)} Hz" else "Magnetometer • ${"%.0f".format(Locale.US, sensorSnapshot.magHz)} Hz"
+                                Chapter3Tab.GYRO_BIAS -> if (sensorHub.usingUncalibratedGyro) "RAW Uncalibrated Gyro • ${"%.0f".format(Locale.US, sensorSnapshot.gyroHz)} Hz" else "Gyroscope • ${"%.0f".format(Locale.US, sensorSnapshot.gyroHz)} Hz"
                                 Chapter3Tab.ALLAN_DEV -> "Static Allan Lab • ${allanChoice.label}"
                             },
                             color = LabColors.TextSecondary,
@@ -332,7 +350,7 @@ fun Chapter3Screen(
                         }
                     } else if (activeTab == Chapter3Tab.GYRO_BIAS) {
                         IconButton(onClick = { resetGyroBiasLab() }) {
-                            Icon(Icons.Default.RestartAlt, contentDescription = "Zero Both")
+                            Icon(LabIcons.RestartAlt, contentDescription = "Zero Both")
                         }
                         IconButton(onClick = { gyroRenderer.camera.reset() }) {
                             Icon(Icons.Default.Refresh, contentDescription = "Reset Camera")
@@ -373,7 +391,7 @@ fun Chapter3Screen(
                             .clip(RoundedCornerShape(7.dp))
                             .background(if (selected) LabColors.Accent else Color.Transparent)
                             .clickable { activeTab = tab }
-                            .padding(vertical = 8.dp),
+                            .padding(horizontal = 4.dp, vertical = 10.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -381,7 +399,8 @@ fun Chapter3Screen(
                             color = if (selected) LabColors.Background else LabColors.TextSecondary,
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.SemiBold,
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -418,6 +437,11 @@ fun Chapter3Screen(
                                     message = "No magnetometer detected on this device — ellipsoid calibration requires a 3-axis magnetometer.",
                                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                                 )
+                            } else if (!sensorHub.usingUncalibratedMag) {
+                                SensorAvailabilityBanner(
+                                    message = "Uncalibrated magnetometer stream unavailable — using OS-calibrated magnetometer (hard-iron offset may already be reduced).",
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                                )
                             }
                             MagEllipsoidLabView(
                                 renderer = magRenderer,
@@ -442,15 +466,23 @@ fun Chapter3Screen(
                     }
 
                     Chapter3Tab.GYRO_BIAS -> {
-                        GyroBiasLabView(
-                            renderer = gyroRenderer,
-                            state = gyroState.copy(androidBias = sensorHub.androidGyroBias),
-                            overlay = gyroOverlay,
-                            onToggleOverlay = { gyroOverlay = it },
-                            onZeroBoth = { resetGyroBiasLab() },
-                            onCalibrate3s = { startGyroBiasCalibration() },
-                            modifier = Modifier.fillMaxSize()
-                        )
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            if (sensorHub.hasGyro && !sensorHub.usingUncalibratedGyro) {
+                                SensorAvailabilityBanner(
+                                    message = "Uncalibrated gyroscope stream unavailable — using OS-calibrated gyroscope (residual drift will appear smaller).",
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                                )
+                            }
+                            GyroBiasLabView(
+                                renderer = gyroRenderer,
+                                state = gyroState.copy(androidBias = sensorHub.androidGyroBias),
+                                overlay = gyroOverlay,
+                                onToggleOverlay = { gyroOverlay = it },
+                                onZeroBoth = { resetGyroBiasLab() },
+                                onCalibrate3s = { startGyroBiasCalibration() },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
 
                     Chapter3Tab.ALLAN_DEV -> {
@@ -619,7 +651,7 @@ private fun MagEllipsoidLabView(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             LatexFormulaCard(
-                latex = """\mathbf{B}_{\text{cal}} = A_{\text{soft}}\!\left(\tilde{\mathbf{B}}_{\text{raw}} - \mathbf{b}_{\text{hard}}\right), \quad A_{\text{soft}} = B_0(Q/\kappa)^{1/2}""",
+                latex = """\mathbf{B}_{\text{cal}} = A_{\text{soft}}\!\left(\tilde{\mathbf{B}}_{\text{raw}} - \mathbf{b}_{\text{hard}}\right), \quad A_{\text{soft}} = B_0(\tilde{Q}/\kappa)^{1/2}""",
                 accentHex = "#C084FC"
             )
 
@@ -666,9 +698,9 @@ private fun MagEllipsoidLabView(
 
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     StatItem("Points", "${rawSamples.size}", LabColors.TextPrimary)
-                    StatItem("Raw σ(‖B‖)", calibration?.let { "${"%.2f".format(it.rawNormStd)} μT" } ?: "—", LabColors.Mag)
-                    StatItem("Cal σ(‖B‖)", calibration?.let { "${"%.2f".format(it.calNormStd)} μT" } ?: "—", LabColors.Success)
-                    StatItem("B₀", calibration?.let { "${"%.1f".format(it.referenceFieldNorm)} μT" } ?: "—", LabColors.Gyro)
+                    StatItem("Raw σ(‖B‖)", calibration?.let { "${"%.2f".format(Locale.US, it.rawNormStd)} μT" } ?: "—", LabColors.Mag)
+                    StatItem("Cal σ(‖B‖)", calibration?.let { "${"%.2f".format(Locale.US, it.calNormStd)} μT" } ?: "—", LabColors.Success)
+                    StatItem("B₀", calibration?.let { "${"%.1f".format(Locale.US, it.referenceFieldNorm)} μT" } ?: "—", LabColors.Gyro)
                 }
 
                 if (calibration != null) {
@@ -687,19 +719,19 @@ private fun MagEllipsoidLabView(
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = "b_hard (ours) = (${"%+.1f".format(calibration.hardIronBias.x)}, ${"%+.1f".format(calibration.hardIronBias.y)}, ${"%+.1f".format(calibration.hardIronBias.z)}) μT",
+                            text = "b_hard (ours) = (${"%+.1f".format(Locale.US, calibration.hardIronBias.x)}, ${"%+.1f".format(Locale.US, calibration.hardIronBias.y)}, ${"%+.1f".format(Locale.US, calibration.hardIronBias.z)}) μT",
                             color = LabColors.Gyro,
                             fontSize = 11.sp,
                             fontFamily = FontFamily.Monospace
                         )
                         Text(
-                            text = "b_hard (OS)   = (${"%+.1f".format(androidBias.x)}, ${"%+.1f".format(androidBias.y)}, ${"%+.1f".format(androidBias.z)}) μT",
+                            text = "b_hard (OS)   = (${"%+.1f".format(Locale.US, androidBias.x)}, ${"%+.1f".format(Locale.US, androidBias.y)}, ${"%+.1f".format(Locale.US, androidBias.z)}) μT",
                             color = LabColors.TextSecondary,
                             fontSize = 11.sp,
                             fontFamily = FontFamily.Monospace
                         )
                         Text(
-                            text = "Semi-axes = (${"%.1f".format(calibration.semiAxes.x)}, ${"%.1f".format(calibration.semiAxes.y)}, ${"%.1f".format(calibration.semiAxes.z)}) μT • ratio ${"%.2f".format(calibration.conditionRatio)}",
+                            text = "Semi-axes = (${"%.1f".format(Locale.US, calibration.semiAxes.x)}, ${"%.1f".format(Locale.US, calibration.semiAxes.y)}, ${"%.1f".format(Locale.US, calibration.semiAxes.z)}) μT • ratio ${"%.2f".format(Locale.US, calibration.conditionRatio)}",
                             color = LabColors.TextSecondary,
                             fontSize = 11.sp,
                             fontFamily = FontFamily.Monospace
@@ -813,9 +845,9 @@ private fun GyroBiasLabView(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    StatItem("Cal Drift", "${"%.2f".format(state.calDriftDeg)}°", LabColors.Success)
-                    StatItem("Raw Drift", "${"%.2f".format(state.rawDriftDeg)}°", LabColors.Accel)
-                    StatItem("Elapsed", "${"%.1f".format(state.elapsedSec)} s", LabColors.TextPrimary)
+                    StatItem("Cal Drift", "${"%.2f".format(Locale.US, state.calDriftDeg)}°", LabColors.Success)
+                    StatItem("Raw Drift", "${"%.2f".format(Locale.US, state.rawDriftDeg)}°", LabColors.Accel)
+                    StatItem("Elapsed", "${"%.1f".format(Locale.US, state.elapsedSec)} s", LabColors.TextPrimary)
                 }
 
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -846,13 +878,13 @@ private fun GyroBiasLabView(
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
-                        text = "b_g (ours) = (${"%+.5f".format(state.estimatedBias.x)}, ${"%+.5f".format(state.estimatedBias.y)}, ${"%+.5f".format(state.estimatedBias.z)}) rad/s",
+                        text = "b_g (ours) = (${"%+.5f".format(Locale.US, state.estimatedBias.x)}, ${"%+.5f".format(Locale.US, state.estimatedBias.y)}, ${"%+.5f".format(Locale.US, state.estimatedBias.z)}) rad/s",
                         color = LabColors.Accent,
                         fontSize = 11.sp,
                         fontFamily = FontFamily.Monospace
                     )
                     Text(
-                        text = "b_g (OS)   = (${"%+.5f".format(state.androidBias.x)}, ${"%+.5f".format(state.androidBias.y)}, ${"%+.5f".format(state.androidBias.z)}) rad/s",
+                        text = "b_g (OS)   = (${"%+.5f".format(Locale.US, state.androidBias.x)}, ${"%+.5f".format(Locale.US, state.androidBias.y)}, ${"%+.5f".format(Locale.US, state.androidBias.z)}) rad/s",
                         color = LabColors.TextSecondary,
                         fontSize = 11.sp,
                         fontFamily = FontFamily.Monospace
@@ -954,8 +986,8 @@ private fun AllanDevLabView(
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 StatItem("Samples", "$sampleCount", LabColors.TextPrimary)
-                StatItem("Duration", analysis?.let { "${"%.1f".format(it.durationSec)} s" } ?: "0.0 s", LabColors.Accent)
-                StatItem("Rate", analysis?.let { "${"%.0f".format(it.sampleRateHz)} Hz" } ?: "—", LabColors.TextSecondary)
+                StatItem("Duration", analysis?.let { "${"%.1f".format(Locale.US, it.durationSec)} s" } ?: "0.0 s", LabColors.Accent)
+                StatItem("Rate", analysis?.let { "${"%.0f".format(Locale.US, it.sampleRateHz)} Hz" } ?: "—", LabColors.TextSecondary)
             }
 
             if (analysis != null) {
@@ -976,33 +1008,33 @@ private fun AllanDevLabView(
                         // Convert rad/s -> deg/hr via (180/pi) * 3600
                         val biasDegPerHr = meanB * (180.0 / PI) * 3600.0
                         Text(
-                            text = "Angle Random Walk N ≈ ${"%.2e".format(meanN)} rad/√s (${"%.3f".format(arwDegPerSqrtHr)} °/√hr)",
+                            text = "Angle Random Walk N ≈ ${"%.2e".format(Locale.US, meanN)} rad/√s (${"%.3f".format(Locale.US, arwDegPerSqrtHr)} °/√hr)",
                             color = LabColors.Accel,
                             fontSize = 11.5.sp,
                             fontFamily = FontFamily.Monospace
                         )
                         Text(
-                            text = "Bias Instability B  ≤ ${"%.2e".format(meanB)} rad/s (${"%.1f".format(biasDegPerHr)} °/hr)",
+                            text = "Bias Instability B  ≤ ${"%.2e".format(Locale.US, meanB)} rad/s (${"%.1f".format(Locale.US, biasDegPerHr)} °/hr)",
                             color = LabColors.Success,
                             fontSize = 11.5.sp,
                             fontFamily = FontFamily.Monospace
                         )
                     } else {
                         Text(
-                            text = "Velocity Random Walk N ≈ ${"%.2e".format(meanN)} (m/s²)/√Hz",
+                            text = "Velocity Random Walk N ≈ ${"%.2e".format(Locale.US, meanN)} (m/s²)/√Hz",
                             color = LabColors.Accel,
                             fontSize = 11.5.sp,
                             fontFamily = FontFamily.Monospace
                         )
                         Text(
-                            text = "Accel Bias Instab. B   ≤ ${"%.2e".format(meanB)} m/s²",
+                            text = "Accel Bias Instab. B   ≤ ${"%.2e".format(Locale.US, meanB)} m/s²",
                             color = LabColors.Success,
                             fontSize = 11.5.sp,
                             fontFamily = FontFamily.Monospace
                         )
                     }
                     Text(
-                        text = "Static Mean = (${"%+.4f".format(analysis.meanBias.x)}, ${"%+.4f".format(analysis.meanBias.y)}, ${"%+.4f".format(analysis.meanBias.z)}) ${choice.unit}",
+                        text = "Static Mean = (${"%+.4f".format(Locale.US, analysis.meanBias.x)}, ${"%+.4f".format(Locale.US, analysis.meanBias.y)}, ${"%+.4f".format(Locale.US, analysis.meanBias.z)}) ${choice.unit}",
                         color = LabColors.TextSecondary,
                         fontSize = 11.sp,
                         fontFamily = FontFamily.Monospace

@@ -19,7 +19,7 @@ val CHAPTER_3_TEXTBOOK = TextbookChapter(
         NotationItem("""\sigma_A(\tau)""", "**Overlapping Allan deviation** at averaging cluster time \\(\\tau\\)."),
         NotationItem("""B""", "**Bias instability**—the minimum floor of the Allan deviation curve divided by \\(0.664\\)."),
         NotationItem("""\mathbf{b}_{\text{hard}},\; \mathbf{S}_{\text{soft}}""", "Magnetometer **hard-iron offset** (\\(\\mu\\text{T}\\)) and **soft-iron distortion** matrix."),
-        NotationItem("""A_{\text{soft}} = B_0(Q/\kappa)^{1/2}""", "Symmetric positive-definite soft-iron **calibration matrix** mapping the ellipsoid back onto a sphere.")
+        NotationItem("""A_{\text{soft}} = B_0(\tilde{Q}/\kappa)^{1/2}""", "Symmetric positive-definite soft-iron **calibration matrix** mapping the ellipsoid back onto a sphere.")
     ),
     blocks = listOf(
         // 3.1
@@ -48,10 +48,10 @@ Sensor errors split cleanly into two families:
         ),
         TextbookBlock.Equation(
             latex = """\delta\theta(t) = \underbrace{b_g \, t}_{\text{deterministic bias } O(t)} + \underbrace{\int_0^t \eta_g(s)\,ds}_{\text{Angle Random Walk } O(\sqrt{t})}, \qquad \mathrm{Std}\!\left(\int_0^t \eta_g(s)\,ds\right) = N\sqrt{t}""",
-            caption = "A constant bias causes linear drift O(t); zero-mean white rate noise integrates into Brownian motion whose standard deviation grows as N√t."
+            caption = """A constant bias causes linear drift \(O(t)\); zero-mean white rate noise integrates into Brownian motion whose standard deviation grows as \(N\sqrt{t}\)."""
         ),
         TextbookBlock.Derivation(
-            title = "Deriving Discrete Gyro Noise σ_d = N√f_s and Angle Random Walk Variance",
+            title = """Deriving Discrete Gyro Noise \(\sigma_d = N\sqrt{f_s}\) and Angle Random Walk Variance""",
             steps = listOf(
                 DerivationStep(
                     prose = """Model continuous-time white rate noise \(\eta_g(t)\) with power spectral density \(N^2\) via the Dirac autocorrelation \(\mathbb{E}[\eta_g(t)\eta_g(s)] = N^2 \delta(t - s)\). Integrate \(\eta_g\) over \([0, t]\):""",
@@ -82,7 +82,7 @@ David Allan (1966) solved this by comparing **adjacent cluster averages** of dur
         ),
         TextbookBlock.Equation(
             latex = """\sigma_A^2(\tau) = \frac{1}{2\tau^2 (N_{\text{s}} - 2m + 1)} \sum_{k=0}^{N_{\text{s}} - 2m} \left(\theta_{k+2m} - 2\theta_{k+m} + \theta_k\right)^2""",
-            caption = "Overlapping Allan variance (IEEE Std 952): uses all N_s − 2m + 1 overlapping second differences of the cumulative angle θ."
+            caption = """Overlapping Allan variance (IEEE Std 952): uses all \(N_{\text{s}} - 2m + 1\) overlapping second differences of the cumulative angle \(\theta\)."""
         ),
         TextbookBlock.Prose(
             """Plotting \(\log_{10} \sigma_A(\tau)\) versus \(\log_{10} \tau\) reveals a classic U-shaped "bucket" whose **slopes uniquely fingerprint every stochastic noise process** inside your MEMS chip:
@@ -128,28 +128,28 @@ Inside a real smartphone—packed next to speakers, wireless charging coils, and
         ),
         TextbookBlock.Equation(
             latex = """\mathbf{y}_i = \mathbf{S}_{\text{soft}}\,\mathbf{m}_i + \mathbf{b}_{\text{hard}} + \boldsymbol{\eta}_i, \qquad \|\mathbf{m}_i\| = B_0""",
-            caption = "Hard-iron bias b_hard shifts the sphere off the origin; soft-iron matrix S_soft stretches and shears it into a tilted 3D ellipsoid."
+            caption = """Hard-iron bias \(\mathbf{b}_{\text{hard}}\) shifts the sphere off the origin; soft-iron matrix \(\mathbf{S}_{\text{soft}}\) stretches and shears it into a tilted 3D ellipsoid."""
         ),
         TextbookBlock.Prose(
-            """Because \(\mathbf{m}_i = \mathbf{S}_{\text{soft}}^{-1}(\mathbf{y}_i - \mathbf{b}_{\text{hard}})\) has constant norm \(B_0\), every raw measurement \(\mathbf{y}_i\) satisfies the algebraic equation of a **general 3D ellipsoid**:"""
+            """Because \(\mathbf{m}_i = \mathbf{S}_{\text{soft}}^{-1}(\mathbf{y}_i - \mathbf{b}_{\text{hard}})\) has constant norm \(B_0\), every raw measurement \(\mathbf{y}_i\) satisfies the algebraic equation of a **general 3D ellipsoid** (using \(Q_{\text{phys}}\) for the ellipsoid quadric to keep it distinct from the Kalman process-noise matrix \(Q\) in Chapter 5):"""
         ),
         TextbookBlock.Equation(
-            latex = """(\mathbf{y}_i - \mathbf{b}_{\text{hard}})^\top Q\,(\mathbf{y}_i - \mathbf{b}_{\text{hard}}) = 1, \qquad Q = \frac{1}{B_0^2}\left(\mathbf{S}_{\text{soft}}\mathbf{S}_{\text{soft}}^\top\right)^{-1} \succ 0""",
-            caption = "Ellipsoid constraint satisfied by distorted magnetometer readings. Fitting Q and b_hard requires no ground-truth orientation!"
+            latex = """(\mathbf{y}_i - \mathbf{b}_{\text{hard}})^\top Q_{\text{phys}}\,(\mathbf{y}_i - \mathbf{b}_{\text{hard}}) = 1, \qquad Q_{\text{phys}} = \frac{1}{B_0^2}\left(\mathbf{S}_{\text{soft}}\mathbf{S}_{\text{soft}}^\top\right)^{-1} \succ 0""",
+            caption = """Ellipsoid constraint satisfied by distorted magnetometer readings. Fitting \(Q_{\text{phys}}\) and \(\mathbf{b}_{\text{hard}}\) requires no ground-truth orientation!"""
         ),
         TextbookBlock.Derivation(
             title = "Solving Hard- & Soft-Iron Calibration via Linear Least Squares & Matrix Square Root",
             steps = listOf(
                 DerivationStep(
-                    prose = """First shift all samples by their sample mean \(\tilde{\mathbf{y}}_i = \mathbf{y}_i - \bar{\mathbf{y}}\) (guaranteeing the cloud surrounds the origin even under huge hard-iron offsets). Expand the ellipsoid equation into a **9-parameter linear system** in \(\mathbf{v} = [q_{xx}, q_{yy}, q_{zz}, q_{xy}, q_{xz}, q_{yz}, u_x, u_y, u_z]^\top\):""",
-                    equationLatex = """q_{xx}x^2 + q_{yy}y^2 + q_{zz}z^2 + 2q_{xy}xy + 2q_{xz}xz + 2q_{yz}yz + 2u_x x + 2u_y y + 2u_z z = 1"""
+                    prose = """First shift all samples by their sample mean \(\tilde{\mathbf{y}}_i = \mathbf{y}_i - \bar{\mathbf{y}}\) (guaranteeing the cloud surrounds the origin even under huge hard-iron offsets). Expand the ellipsoid equation into a **9-parameter linear system** in \(\mathbf{v} = [\tilde{q}_{xx}, \tilde{q}_{yy}, \tilde{q}_{zz}, \tilde{q}_{xy}, \tilde{q}_{xz}, \tilde{q}_{yz}, u_x, u_y, u_z]^\top\):""",
+                    equationLatex = """\tilde{q}_{xx}x^2 + \tilde{q}_{yy}y^2 + \tilde{q}_{zz}z^2 + 2\tilde{q}_{xy}xy + 2\tilde{q}_{xz}xz + 2\tilde{q}_{yz}yz + 2u_x x + 2u_y y + 2u_z z = 1"""
                 ),
                 DerivationStep(
-                    prose = """Stacking all \(N\) samples gives \(D\mathbf{v} \approx \mathbf{1}\), solved in closed form via the \(9\times 9\) normal equations \((D^\top D)\mathbf{v} = D^\top \mathbf{1}\). Reassemble the symmetric matrix \(Q\) and linear vector \(\mathbf{u}\), and complete the square to recover the center \(\tilde{\mathbf{c}}\) and scale \(\kappa\):""",
-                    equationLatex = """\tilde{\mathbf{c}} = -Q^{-1}\mathbf{u}, \qquad \mathbf{b}_{\text{hard}} = \bar{\mathbf{y}} + \tilde{\mathbf{c}}, \qquad \kappa = 1 + \tilde{\mathbf{c}}^\top Q \tilde{\mathbf{c}}"""
+                    prose = """Stacking all \(N\) samples gives \(D\mathbf{v} \approx \mathbf{1}\), solved in closed form via the \(9\times 9\) normal equations \((D^\top D)\mathbf{v} = D^\top \mathbf{1}\). Reassemble the unscaled symmetric quadric \(\tilde{Q}\) and linear vector \(\mathbf{u}\), and complete the square to recover the center \(\tilde{\mathbf{c}}\) and scale \(\kappa\):""",
+                    equationLatex = """\tilde{\mathbf{c}} = -\tilde{Q}^{-1}\mathbf{u}, \qquad \mathbf{b}_{\text{hard}} = \bar{\mathbf{y}} + \tilde{\mathbf{c}}, \qquad \kappa = 1 + \tilde{\mathbf{c}}^\top \tilde{Q} \tilde{\mathbf{c}}"""
                 ),
                 DerivationStep(
-                    prose = """Now \((\mathbf{y} - \mathbf{b}_{\text{hard}})^\top Q_{\text{phys}}(\mathbf{y} - \mathbf{b}_{\text{hard}}) = 1\) where \(Q_{\text{phys}} = Q/\kappa \succ 0\). Eigendecompose \(Q_{\text{phys}} = V \Lambda V^\top\); the ellipsoid's semi-axis lengths are \(a_k = 1/\sqrt{\lambda_k}\), and we pick the volume-preserving reference radius \(B_0 = (a_1 a_2 a_3)^{1/3}\)."""
+                    prose = """Now \((\mathbf{y} - \mathbf{b}_{\text{hard}})^\top Q_{\text{phys}}(\mathbf{y} - \mathbf{b}_{\text{hard}}) = 1\) where \(Q_{\text{phys}} = \tilde{Q}/\kappa \succ 0\). Eigendecompose \(Q_{\text{phys}} = V \Lambda V^\top\); the ellipsoid's semi-axis lengths are \(a_k = 1/\sqrt{\lambda_k}\), and we pick the volume-preserving reference radius \(B_0 = (a_1 a_2 a_3)^{1/3}\)."""
                 ),
                 DerivationStep(
                     prose = """Finally, to map the ellipsoid back onto a sphere of radius \(B_0\) **without introducing an arbitrary rotation of the sensor axes**, choose the unique **symmetric positive-definite square root** \(A_{\text{soft}} = B_0 Q_{\text{phys}}^{1/2} = B_0 V \Lambda^{1/2} V^\top\):""",
@@ -160,11 +160,11 @@ Inside a real smartphone—packed next to speakers, wireless charging coils, and
         TextbookBlock.Callout(
             kind = CalloutKind.KEY_TAKEAWAY,
             title = "Why You Have to Wave Your Phone in a 3D Figure-8",
-            body = """Fitting a 9-parameter ellipsoid requires points spanning **all 3 spatial dimensions** (all 8 octants around the center). If you only spin your phone flat on a table (2D circle), \(Q\) is rank-deficient along \(Z\)—which is why every smartphone compass prompts you to wave in a 3D figure-8! When coverage is incomplete, our solver safely falls back to a 4-parameter hard-iron sphere fit until you cover 3D space."""
+            body = """Fitting a 9-parameter ellipsoid requires points spanning **all 3 spatial dimensions** (all 8 octants around the center). If you only spin your phone flat on a table (2D circle), \(\tilde{Q}\) is rank-deficient along \(Z\)—which is why every smartphone compass prompts you to wave in a 3D figure-8! When coverage is incomplete, our solver safely falls back to a 4-parameter hard-iron sphere fit until you cover 3D space."""
         ),
         TextbookBlock.LabCheckpoint(
             title = "Capture & Snap Your Phone's Real 3D Magnetic Ellipsoid",
-            prompt = """Open the **Mag Ellipsoid** lab, tap **Start Capture**, and slowly wave your phone in a full 3D figure-8 until all **8/8 octants** fill up (watch the raw purple dots trace an off-center cloud in 3D!). Tap **Fit Ellipsoid**, then toggle **Raw vs. Calibrated** to watch the entire 3D point cloud snap cleanly onto the centered cyan unit sphere and see \(\sigma(\|\mathbf{B}\|)\) collapse!""",
+            prompt = """Open the **Mag Ellipsoid** lab, tap **Start Figure-8**, and slowly wave your phone in a full 3D figure-8 until all **8/8 octants** fill up (watch the raw purple dots trace an off-center cloud in 3D!). Tap **Fit Ellipsoid**, then toggle **Raw vs. Calibrated** to watch the entire 3D point cloud snap cleanly onto the centered cyan unit sphere and see \(\sigma(\|\mathbf{B}\|)\) collapse!""",
             buttonLabel = "Launch Mag Ellipsoid Lab",
             targetLabKey = "mag_ellipsoid"
         )

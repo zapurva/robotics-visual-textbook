@@ -17,7 +17,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -40,6 +39,7 @@ import com.robotics.textbook.BuildConfig
 import com.robotics.textbook.diagnostics.CrashStore
 import com.robotics.textbook.diagnostics.DeviceCapabilitiesReport
 import com.robotics.textbook.ui.theme.LabColors
+import com.robotics.textbook.ui.theme.LabIcons
 
 data class ChapterEntry(
     val number: Int,
@@ -160,7 +160,7 @@ fun HomeScreen(
                             Text("Previous Crash Captured", color = LabColors.Danger, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                             Text("Tap to inspect & copy stack trace in Diagnostics.", color = LabColors.TextSecondary, fontSize = 12.sp)
                         }
-                        Icon(Icons.Default.ChevronRight, contentDescription = null, tint = LabColors.Danger)
+                        Icon(LabIcons.ChevronRight, contentDescription = null, tint = LabColors.Danger)
                     }
                 }
             }
@@ -191,7 +191,7 @@ fun HomeScreen(
                             fontSize = 11.5.sp
                         )
                     }
-                    Icon(Icons.Default.ChevronRight, contentDescription = null, tint = LabColors.Accent)
+                    Icon(LabIcons.ChevronRight, contentDescription = null, tint = LabColors.Accent)
                 }
             }
 
@@ -328,7 +328,7 @@ private fun ChapterCard(
         }
 
         if (chapter.available) {
-            Icon(Icons.Default.ChevronRight, contentDescription = null, tint = LabColors.Accent)
+            Icon(LabIcons.ChevronRight, contentDescription = null, tint = LabColors.Accent)
         }
     }
 }

@@ -26,11 +26,15 @@ val CHAPTER_1_TEXTBOOK = TextbookChapter(
         TextbookBlock.Prose(
             """A physical vector—such as the pull of gravity or the Earth's magnetic field—exists in 3D space independently of any coordinate system. However, the moment a sensor reports three floating-point numbers \((v_x, v_y, v_z)\), those numbers only have meaning **with respect to a chosen orthonormal basis** (a coordinate frame).
 
-In robotics, sloppy frame notation is responsible for more bugs than almost anything else. Throughout this textbook we enforce a strict subscript rule: **adjacent subscripts cancel** when transforming a vector between frames."""
+Following Joan Solà's convention, keep the two interpretations of a rotation matrix \(R \in SO(3)\) crystal clear:
+• **Passive transformation (frame change):** The physical vector stays fixed in space while we express its coordinates in a different frame: \(\mathbf{v}_W = R_{WB}\,\mathbf{v}_B\).
+• **Active rotation (physical motion):** The coordinate frame stays fixed while \(R\) physically rotates a vector to a new direction in the same frame: \(\mathbf{v}' = R\,\mathbf{v}\).
+
+Both use the exact same \(3\times 3\) matrix \(R \in SO(3)\), and throughout this textbook we enforce a strict passive subscript rule: **adjacent subscripts cancel** when transforming a vector between frames."""
         ),
         TextbookBlock.Equation(
             latex = """\mathbf{v}_W = R_{WB}\,\mathbf{v}_B, \qquad \mathbf{v}_B = R_{BW}\,\mathbf{v}_W = R_{WB}^\top \mathbf{v}_W""",
-            caption = "Transforming the same physical vector between Body {B} and World {W} coordinates. Notice how B cancels with B in R_WB v_B."
+            caption = """Transforming the same physical vector between Body \(\{B\}\) and World \(\{W\}\) coordinates. Notice how \(B\) cancels with \(B\) in \(R_{WB}\,\mathbf{v}_B\)."""
         ),
         TextbookBlock.Prose(
             """Geometrically, the three columns of \(R_{WB}\) are simply the body frame's unit basis vectors \(\hat{\mathbf{x}}_B, \hat{\mathbf{y}}_B, \hat{\mathbf{z}}_B\) written in world coordinates:"""
@@ -40,7 +44,7 @@ In robotics, sloppy frame notation is responsible for more bugs than almost anyt
             caption = "Column interpretation of a rotation matrix: each column tells you where a body axis points in the world."
         ),
         TextbookBlock.Derivation(
-            title = "Why the inverse transformation is simply the transpose R_WBᵀ",
+            title = """Why the inverse transformation is simply the transpose \(R_{WB}^\top\)""",
             steps = listOf(
                 DerivationStep(
                     prose = """Express a physical vector \(\mathbf{v}\) as a linear combination of the body basis vectors \(\{\hat{\mathbf{x}}_B, \hat{\mathbf{y}}_B, \hat{\mathbf{z}}_B\}\) using its body components \((v_{B,x}, v_{B,y}, v_{B,z})\):""",
@@ -113,7 +117,7 @@ The gyroscope outputs the 3D angular velocity vector \(\boldsymbol{\omega}_B = [
         ),
         TextbookBlock.Equation(
             latex = """\dot{R}_{WB} = R_{WB}\,[\boldsymbol{\omega}_B]_\times, \qquad [\boldsymbol{\omega}]_\times \triangleq \begin{bmatrix} 0 & -\omega_z & \omega_y \\ \omega_z & 0 & -\omega_x \\ -\omega_y & \omega_x & 0 \end{bmatrix}""",
-            caption = "The hat operator [·]_× turns a 3D vector into a skew-symmetric matrix so that [ω]_× v = ω × v. We derive this equation from first principles in Chapter 2."
+            caption = """The hat operator \([\cdot]_\times\) turns a 3D vector into a skew-symmetric matrix so that \([\boldsymbol{\omega}]_\times \mathbf{v} = \boldsymbol{\omega} \times \mathbf{v}\). We derive this equation from first principles in Chapter 2."""
         ),
         TextbookBlock.Callout(
             kind = CalloutKind.HARDWARE,
@@ -130,7 +134,7 @@ To anchor heading, smartphones include a 3-axis Hall-effect or magnetoresistive 
         ),
         TextbookBlock.Equation(
             latex = """\mathbf{B}_B = \mathbf{S}_{\text{soft}}\,R_{WB}^\top \mathbf{B}_W + \mathbf{b}_{\text{hard}} + \boldsymbol{\eta}_m""",
-            caption = "Real magnetometer model including soft-iron matrix S_soft and hard-iron offset b_hard."
+            caption = """Real magnetometer model including soft-iron matrix \(\mathbf{S}_{\text{soft}}\) and hard-iron offset \(\mathbf{b}_{\text{hard}}\)."""
         ),
         TextbookBlock.Prose(
             """• **Hard-iron distortion (\(\mathbf{b}_{\text{hard}}\)):** Permanent magnets inside phone speakers, cases, or nearby desks add a constant vector offset in the body frame, shifting the sphere of measurements away from the origin.
