@@ -7,6 +7,7 @@ import android.hardware.SensorManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.os.Build
+import java.util.Locale
 
 data class SensorCapability(
     val label: String,
@@ -41,7 +42,7 @@ data class DeviceCapabilitiesReport(
         appendLine("--- Sensors ---")
         sensors.forEach { s ->
             if (s.present) {
-                appendLine("${s.label}: ${s.name} (${s.vendor}) | max ${"%.0f".format(s.maxRateHz)} Hz | range ${s.maxRange}")
+                appendLine("${s.label}: ${s.name} (${s.vendor}) | max ${String.format(Locale.US, "%.0f", s.maxRateHz)} Hz | range ${s.maxRange}")
             } else {
                 appendLine("${s.label}: MISSING")
             }
@@ -56,10 +57,10 @@ data class DeviceCapabilitiesReport(
 object DeviceCapabilitiesInspector {
 
     fun inspect(context: Context): DeviceCapabilitiesReport {
-        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-        val glesVersion = am.deviceConfigurationInfo.glEsVersion
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val glesVersion = am?.deviceConfigurationInfo?.glEsVersion ?: "unknown"
 
-        val sm = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
+        val sm = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
         val sensorSpecs = listOf(
             "Accelerometer" to Sensor.TYPE_ACCELEROMETER,
             "Accelerometer (Uncal)" to Sensor.TYPE_ACCELEROMETER_UNCALIBRATED,
@@ -72,7 +73,7 @@ object DeviceCapabilitiesInspector {
         )
 
         val sensors = sensorSpecs.map { (label, type) ->
-            val sensor = sm.getDefaultSensor(type)
+            val sensor = sm?.getDefaultSensor(type)
             if (sensor == null) {
                 SensorCapability(label = label, present = false)
             } else {
@@ -91,39 +92,41 @@ object DeviceCapabilitiesInspector {
 
         val cameras = mutableListOf<CameraCapability>()
         try {
-            val cm = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
-            for (id in cm.cameraIdList) {
-                val chars = cm.getCameraCharacteristics(id)
-                val facing = when (chars.get(CameraCharacteristics.LENS_FACING)) {
-                    CameraCharacteristics.LENS_FACING_BACK -> "Back"
-                    CameraCharacteristics.LENS_FACING_FRONT -> "Front"
-                    CameraCharacteristics.LENS_FACING_EXTERNAL -> "External"
-                    else -> "Unknown"
-                }
-                val level = when (chars.get(CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL)) {
-                    CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_3 -> "LEVEL_3"
-                    CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_FULL -> "FULL"
-                    CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_LIMITED -> "LIMITED"
-                    CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_LEGACY -> "LEGACY"
-                    CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_EXTERNAL -> "EXTERNAL"
-                    else -> "UNKNOWN"
-                }
-                val tsSource = when (chars.get(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE)) {
-                    CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME -> "REALTIME (IMU-synced)"
-                    CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE_UNKNOWN -> "UNKNOWN"
-                    else -> "OTHER"
-                }
-                val focal = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
-                    ?.joinToString(", ") { "${"%.2f".format(it)}mm" } ?: "n/a"
-                cameras.add(
-                    CameraCapability(
-                        id = id,
-                        facing = facing,
-                        hardwareLevel = level,
-                        timestampSource = tsSource,
-                        focalLengthsMm = focal
+            val cm = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
+            if (cm != null) {
+                for (id in cm.cameraIdList) {
+                    val chars = cm.getCameraCharacteristics(id)
+                    val facing = when (chars.get(CameraCharacteristics.LENS_FACING)) {
+                        CameraCharacteristics.LENS_FACING_BACK -> "Back"
+                        CameraCharacteristics.LENS_FACING_FRONT -> "Front"
+                        CameraCharacteristics.LENS_FACING_EXTERNAL -> "External"
+                        else -> "Unknown"
+                    }
+                    val level = when (chars.get(CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL)) {
+                        CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_3 -> "LEVEL_3"
+                        CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_FULL -> "FULL"
+                        CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_LIMITED -> "LIMITED"
+                        CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_LEGACY -> "LEGACY"
+                        CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_EXTERNAL -> "EXTERNAL"
+                        else -> "UNKNOWN"
+                    }
+                    val tsSource = when (chars.get(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE)) {
+                        CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME -> "REALTIME (IMU-synced)"
+                        CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE_UNKNOWN -> "UNKNOWN"
+                        else -> "OTHER"
+                    }
+                    val focal = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
+                        ?.joinToString(", ") { "${String.format(Locale.US, "%.2f", it)}mm" } ?: "n/a"
+                    cameras.add(
+                        CameraCapability(
+                            id = id,
+                            facing = facing,
+                            hardwareLevel = level,
+                            timestampSource = tsSource,
+                            focalLengthsMm = focal
+                        )
                     )
-                )
+                }
             }
         } catch (e: Exception) {
             CrashStore.logWarn("CameraInspect", "Could not inspect cameras: ${e.message}")

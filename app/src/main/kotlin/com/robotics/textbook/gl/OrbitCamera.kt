@@ -16,18 +16,22 @@ class OrbitCamera(
 ) {
     private val viewMatrix = FloatArray(16)
     private val projMatrix = FloatArray(16)
-    private val vpMatrix = FloatArray(16)
+
+    @Volatile
+    var onChanged: (() -> Unit)? = null
 
     @Synchronized
     fun orbit(deltaX: Float, deltaY: Float) {
         azimuthRad -= deltaX * 0.008f
         elevationRad = (elevationRad + deltaY * 0.008f).coerceIn(-MAX_ELEV, MAX_ELEV)
+        onChanged?.invoke()
     }
 
     @Synchronized
     fun zoom(zoomFactor: Float) {
         if (zoomFactor > 0.01f) {
             distance = (distance / zoomFactor).coerceIn(MIN_DIST, MAX_DIST)
+            onChanged?.invoke()
         }
     }
 
@@ -36,6 +40,7 @@ class OrbitCamera(
         azimuthRad = (-55.0 * PI / 180.0).toFloat()
         elevationRad = (28.0 * PI / 180.0).toFloat()
         distance = 4.2f
+        onChanged?.invoke()
     }
 
     @Synchronized
@@ -49,8 +54,9 @@ class OrbitCamera(
         )
     }
 
+    /** Writes the 4x4 View-Projection matrix into caller-provided [outMatrix] with zero heap allocation. */
     @Synchronized
-    fun computeViewProjection(aspectRatio: Float): FloatArray {
+    fun computeViewProjection(aspectRatio: Float, outMatrix: FloatArray) {
         val cosE = cos(elevationRad)
         val eyeX = distance * cosE * cos(azimuthRad)
         val eyeY = distance * cosE * sin(azimuthRad)
@@ -63,8 +69,7 @@ class OrbitCamera(
             0f, 0f, 1f
         )
         Matrix.perspectiveM(projMatrix, 0, 45f, aspectRatio.coerceAtLeast(0.1f), 0.5f, 50f)
-        Matrix.multiplyMM(vpMatrix, 0, projMatrix, 0, viewMatrix, 0)
-        return vpMatrix.copyOf()
+        Matrix.multiplyMM(outMatrix, 0, projMatrix, 0, viewMatrix, 0)
     }
 
     companion object {

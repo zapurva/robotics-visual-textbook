@@ -3,6 +3,7 @@ package com.robotics.textbook.gl
 import android.opengl.GLES30
 import android.opengl.GLSurfaceView
 import android.opengl.Matrix
+import com.robotics.textbook.BuildConfig
 import com.robotics.textbook.diagnostics.CrashStore
 import com.robotics.textbook.math.SO3
 import com.robotics.textbook.math.Vec3
@@ -67,7 +68,7 @@ data class SceneState(
 
 /**
  * Reusable OpenGL ES 3.0 renderer for robotics 3D visualizations:
- * - Reference grid & unit sphere wireframe (S^2 / pi-ball)
+ * - GPU-resident VBOs for static reference grid, unit sphere, world axes, and smartphone slab
  * - Opaque back-face-culled primary & secondary 3D smartphone slabs
  * - Camera-facing ribbon-extruded triads, wireframes, vectors & trails (immune to mobile 1px glLineWidth clamping)
  * - DPI-scaled circular 3D point clouds (magnetometer ellipsoid samples, landmarks)
@@ -90,20 +91,27 @@ class GlSceneRenderer(
     private var minPointSize: Float = 1f
     private var maxPointSize: Float = 64f
 
+    // Static geometry CPU staging buffers (built once) + GPU VBO handles (re-uploaded on EGL context create)
+    private var staticCpuBuilt = false
     private var gridVertexCount = 0
     private var gridBuffer: FloatBuffer? = null
+    private var gridVbo = 0
 
     private var sphereVertexCount = 0
     private var sphereBuffer: FloatBuffer? = null
+    private var sphereVbo = 0
 
     private var phoneSolidVertexCount = 0
     private var phoneSolidBuffer: FloatBuffer? = null
+    private var phoneSolidVbo = 0
 
     private var phoneEdgeVertexCount = 0
     private var phoneEdgeBuffer: FloatBuffer? = null
+    private var phoneEdgeVbo = 0
 
     private var worldAxesVertexCount = 0
     private var worldAxesBuffer: FloatBuffer? = null
+    private var worldAxesVbo = 0
 
     private val dynamicTriData = FloatArray(MAX_DYNAMIC_FLOATS)
     private val dynamicTriBuffer: FloatBuffer = ByteBuffer
@@ -117,7 +125,11 @@ class GlSceneRenderer(
         .order(ByteOrder.nativeOrder())
         .asFloatBuffer()
 
+    // Pre-allocated per-frame scratch storage (avoids GL-thread GC churn)
+    private val vpMatrix = FloatArray(16)
+    private val modelMatrix = FloatArray(16)
     private val mvpMatrix = FloatArray(16)
+    private val wireframeCorners = Array(8) { Vec3.ZERO }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         GLES30.glClearColor(0.043f, 0.063f, 0.106f, 1f) // #0B101B obsidian slate
@@ -133,6 +145,14 @@ class GlSceneRenderer(
             maxPointSize = ptRange[1]
         }
 
+        // Clear stale handles if EGL context was recreated
+        lineProgram = 0
+        gridVbo = 0
+        sphereVbo = 0
+        phoneSolidVbo = 0
+        phoneEdgeVbo = 0
+        worldAxesVbo = 0
+
         lineProgram = buildProgram(VERTEX_SHADER, FRAGMENT_SHADER)
         if (lineProgram != 0) {
             uMvpLoc = GLES30.glGetUniformLocation(lineProgram, "uMvp")
@@ -141,7 +161,12 @@ class GlSceneRenderer(
             CrashStore.logInfo("OpenGL", "ES 3.0 shader program compiled (renderer=${GLES30.glGetString(GLES30.GL_RENDERER)})")
         }
 
-        buildStaticGeometry()
+        if (!staticCpuBuilt) {
+            buildStaticGeometry()
+            staticCpuBuilt = true
+        }
+        uploadStaticVbos()
+        checkGlError("onSurfaceCreated")
     }
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
@@ -155,7 +180,7 @@ class GlSceneRenderer(
         if (lineProgram == 0) return
 
         val state = sceneState
-        val vp = camera.computeViewProjection(aspectRatio)
+        camera.computeViewProjection(aspectRatio, vpMatrix)
         val eyePos = camera.eyePosition()
 
         GLES30.glUseProgram(lineProgram)
@@ -165,45 +190,47 @@ class GlSceneRenderer(
         // 1. Opaque back-face-culled phone slabs first (depth writes ON -> clean self-occlusion, zero punch-out)
         GLES30.glEnable(GLES30.GL_CULL_FACE)
         GLES30.glDepthMask(true)
-        if (state.showPrimaryBody) {
-            val primaryModel = state.bodyRotation.matrix.toOpenGl4x4(state.primaryOffset)
-            Matrix.multiplyMM(mvpMatrix, 0, vp, 0, primaryModel, 0)
+        if (state.showPrimaryBody && phoneSolidVbo != 0) {
+            writeOpenGl4x4(state.bodyRotation, state.primaryOffset, modelMatrix)
+            Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
             GLES30.glUniformMatrix4fv(uMvpLoc, 1, false, mvpMatrix, 0)
-            phoneSolidBuffer?.let { drawBuffer(it, phoneSolidVertexCount, GLES30.GL_TRIANGLES) }
+            drawVbo(phoneSolidVbo, phoneSolidVertexCount, GLES30.GL_TRIANGLES)
         }
-        for (body in state.secondaryBodies) {
-            if (!body.wireframeOnly) {
-                val secModel = body.rotation.matrix.toOpenGl4x4(body.offset)
-                Matrix.multiplyMM(mvpMatrix, 0, vp, 0, secModel, 0)
-                GLES30.glUniformMatrix4fv(uMvpLoc, 1, false, mvpMatrix, 0)
-                phoneSolidBuffer?.let { drawBuffer(it, phoneSolidVertexCount, GLES30.GL_TRIANGLES) }
+        if (phoneSolidVbo != 0) {
+            for (body in state.secondaryBodies) {
+                if (!body.wireframeOnly) {
+                    writeOpenGl4x4(body.rotation, body.offset, modelMatrix)
+                    Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
+                    GLES30.glUniformMatrix4fv(uMvpLoc, 1, false, mvpMatrix, 0)
+                    drawVbo(phoneSolidVbo, phoneSolidVertexCount, GLES30.GL_TRIANGLES)
+                }
             }
         }
         GLES30.glDisable(GLES30.GL_CULL_FACE)
 
-        // 2. Translucent background/reference hairlines (depth test ON, depth write OFF -> never punches holes)
+        // 2. Translucent background/reference hairlines from static GPU VBOs (depth test ON, depth write OFF)
         GLES30.glDepthMask(false)
         GLES30.glLineWidth(1.0f)
-        GLES30.glUniformMatrix4fv(uMvpLoc, 1, false, vp, 0)
-        if (state.showGrid) {
-            gridBuffer?.let { drawBuffer(it, gridVertexCount, GLES30.GL_LINES) }
+        GLES30.glUniformMatrix4fv(uMvpLoc, 1, false, vpMatrix, 0)
+        if (state.showGrid && gridVbo != 0) {
+            drawVbo(gridVbo, gridVertexCount, GLES30.GL_LINES)
         }
-        if (state.showUnitSphere) {
-            sphereBuffer?.let { drawBuffer(it, sphereVertexCount, GLES30.GL_LINES) }
+        if (state.showUnitSphere && sphereVbo != 0) {
+            drawVbo(sphereVbo, sphereVertexCount, GLES30.GL_LINES)
         }
-        if (state.showWorldAxes) {
-            worldAxesBuffer?.let { drawBuffer(it, worldAxesVertexCount, GLES30.GL_LINES) }
+        if (state.showWorldAxes && worldAxesVbo != 0) {
+            drawVbo(worldAxesVbo, worldAxesVertexCount, GLES30.GL_LINES)
         }
-        if (state.showPrimaryBody) {
-            val primaryModel = state.bodyRotation.matrix.toOpenGl4x4(state.primaryOffset)
-            Matrix.multiplyMM(mvpMatrix, 0, vp, 0, primaryModel, 0)
+        if (state.showPrimaryBody && phoneEdgeVbo != 0) {
+            writeOpenGl4x4(state.bodyRotation, state.primaryOffset, modelMatrix)
+            Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
             GLES30.glUniformMatrix4fv(uMvpLoc, 1, false, mvpMatrix, 0)
-            phoneEdgeBuffer?.let { drawBuffer(it, phoneEdgeVertexCount, GLES30.GL_LINES) }
+            drawVbo(phoneEdgeVbo, phoneEdgeVertexCount, GLES30.GL_LINES)
         }
 
         // 3. Dynamic camera-facing ribbon pass (triads, wireframes, trails, 3-sigma ellipses, live vectors)
         // Rendered as GL_TRIANGLES so thickness is portable across Mali/Adreno ES 3.0 GPUs.
-        GLES30.glUniformMatrix4fv(uMvpLoc, 1, false, vp, 0)
+        GLES30.glUniformMatrix4fv(uMvpLoc, 1, false, vpMatrix, 0)
         val dynVerts = fillDynamicRibbons(state, eyePos)
         if (dynVerts > 0) {
             drawBuffer(dynamicTriBuffer, dynVerts, GLES30.GL_TRIANGLES)
@@ -221,6 +248,7 @@ class GlSceneRenderer(
 
         // Restore depth write before returning so next frame's glClear(GL_DEPTH_BUFFER_BIT) always works
         GLES30.glDepthMask(true)
+        checkGlError("onDrawFrame")
     }
 
     private fun fillPointClouds(state: SceneState): Int {
@@ -313,15 +341,17 @@ class GlSceneRenderer(
             val hx = PHONE_HX.toDouble()
             val hy = PHONE_HY.toDouble()
             val hz = PHONE_HZ.toDouble()
-            val corners = arrayOf(
-                offset + rot * Vec3(-hx, -hy, hz), offset + rot * Vec3(hx, -hy, hz),
-                offset + rot * Vec3(hx, hy, hz), offset + rot * Vec3(-hx, hy, hz),
-                offset + rot * Vec3(-hx, -hy, -hz), offset + rot * Vec3(hx, -hy, -hz),
-                offset + rot * Vec3(hx, hy, -hz), offset + rot * Vec3(-hx, hy, -hz)
-            )
+            wireframeCorners[0] = offset + rot * Vec3(-hx, -hy, hz)
+            wireframeCorners[1] = offset + rot * Vec3(hx, -hy, hz)
+            wireframeCorners[2] = offset + rot * Vec3(hx, hy, hz)
+            wireframeCorners[3] = offset + rot * Vec3(-hx, hy, hz)
+            wireframeCorners[4] = offset + rot * Vec3(-hx, -hy, -hz)
+            wireframeCorners[5] = offset + rot * Vec3(hx, -hy, -hz)
+            wireframeCorners[6] = offset + rot * Vec3(hx, hy, -hz)
+            wireframeCorners[7] = offset + rot * Vec3(-hx, hy, -hz)
 
             for (e in 0 until WIREFRAME_EDGE_A.size) {
-                putRibbon(corners[WIREFRAME_EDGE_A[e]], corners[WIREFRAME_EDGE_B[e]], 0.010, r, g, b, 0.95f)
+                putRibbon(wireframeCorners[WIREFRAME_EDGE_A[e]], wireframeCorners[WIREFRAME_EDGE_B[e]], 0.010, r, g, b, 0.95f)
             }
             // Top-bezel indicator line on screen face (+Z, near +Y)
             val bLeft = offset + rot * Vec3(-0.10, hy - 0.06, hz + 0.006)
@@ -455,8 +485,50 @@ class GlSceneRenderer(
         phoneEdgeBuffer = toFloatBuffer(edges)
     }
 
+    private fun uploadStaticVbos() {
+        gridVbo = uploadVbo(gridBuffer)
+        sphereVbo = uploadVbo(sphereBuffer)
+        worldAxesVbo = uploadVbo(worldAxesBuffer)
+        phoneSolidVbo = uploadVbo(phoneSolidBuffer)
+        phoneEdgeVbo = uploadVbo(phoneEdgeBuffer)
+    }
+
+    private fun uploadVbo(buffer: FloatBuffer?): Int {
+        if (buffer == null) return 0
+        val ids = IntArray(1)
+        GLES30.glGenBuffers(1, ids, 0)
+        val vbo = ids[0]
+        if (vbo == 0) return 0
+        buffer.position(0)
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vbo)
+        GLES30.glBufferData(
+            GLES30.GL_ARRAY_BUFFER,
+            buffer.capacity() * 4,
+            buffer,
+            GLES30.GL_STATIC_DRAW
+        )
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
+        return vbo
+    }
+
+    private fun drawVbo(vboId: Int, vertexCount: Int, mode: Int) {
+        val stride = FLOATS_PER_VERTEX * 4
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vboId)
+        GLES30.glEnableVertexAttribArray(0)
+        GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, stride, 0)
+        GLES30.glEnableVertexAttribArray(1)
+        GLES30.glVertexAttribPointer(1, 4, GLES30.GL_FLOAT, false, stride, 3 * 4)
+
+        GLES30.glDrawArrays(mode, 0, vertexCount)
+
+        GLES30.glDisableVertexAttribArray(0)
+        GLES30.glDisableVertexAttribArray(1)
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
+    }
+
     private fun drawBuffer(buffer: FloatBuffer, vertexCount: Int, mode: Int) {
         val stride = FLOATS_PER_VERTEX * 4
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
         buffer.position(0)
         GLES30.glEnableVertexAttribArray(0)
         GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, stride, buffer)
@@ -468,6 +540,23 @@ class GlSceneRenderer(
 
         GLES30.glDisableVertexAttribArray(0)
         GLES30.glDisableVertexAttribArray(1)
+    }
+
+    private fun writeOpenGl4x4(rot: SO3, offset: Vec3, out: FloatArray) {
+        val m = rot.matrix
+        out[0] = m.m00.toFloat(); out[1] = m.m10.toFloat(); out[2] = m.m20.toFloat(); out[3] = 0f
+        out[4] = m.m01.toFloat(); out[5] = m.m11.toFloat(); out[6] = m.m21.toFloat(); out[7] = 0f
+        out[8] = m.m02.toFloat(); out[9] = m.m12.toFloat(); out[10] = m.m22.toFloat(); out[11] = 0f
+        out[12] = offset.x.toFloat(); out[13] = offset.y.toFloat(); out[14] = offset.z.toFloat(); out[15] = 1f
+    }
+
+    private fun checkGlError(tag: String) {
+        if (!BuildConfig.DEBUG) return
+        var err = GLES30.glGetError()
+        while (err != GLES30.GL_NO_ERROR) {
+            CrashStore.logError("OpenGL", "GL error 0x${err.toString(16)} at $tag")
+            err = GLES30.glGetError()
+        }
     }
 
     private fun buildProgram(vsSrc: String, fsSrc: String): Int {

@@ -7,9 +7,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.PrintWriter
 import java.io.StringWriter
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class DiagnosticLogEntry(
     val timestamp: String,
@@ -28,8 +29,10 @@ object CrashStore {
     private const val KEY_LAST_CRASH_TIME = "last_crash_time"
     private const val MAX_LOGS = 200
 
-    private var prefs: SharedPreferences? = null
-    private val dateFormat = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
+    @Volatile private var prefs: SharedPreferences? = null
+    private val handlerInstalled = AtomicBoolean(false)
+    private val logTimeFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss.SSS", Locale.US)
+    private val crashTimeFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.US)
 
     private val _logs = MutableStateFlow<List<DiagnosticLogEntry>>(emptyList())
     val logs: StateFlow<List<DiagnosticLogEntry>> = _logs.asStateFlow()
@@ -49,10 +52,16 @@ object CrashStore {
     }
 
     fun installUncaughtExceptionHandler() {
+        if (!handlerInstalled.compareAndSet(false, true)) return
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
-            recordCrash(thread.name, throwable)
-            previous?.uncaughtException(thread, throwable)
+            try {
+                recordCrash(thread.name, throwable)
+            } catch (_: Throwable) {
+                // Never suppress chaining to Android's default crash handler
+            } finally {
+                previous?.uncaughtException(thread, throwable)
+            }
         }
     }
 
@@ -62,16 +71,16 @@ object CrashStore {
         pw.println("Thread: $threadName")
         throwable.printStackTrace(pw)
         val trace = sw.toString()
-        val time = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
+        val time = LocalDateTime.now().format(crashTimeFormatter)
 
         prefs?.edit()
             ?.putString(KEY_LAST_CRASH, trace)
             ?.putString(KEY_LAST_CRASH_TIME, time)
             ?.commit() // synchronous commit before process exits
 
+        // Update StateFlows lock-free without calling append() to avoid deadlock during crash handling
         _lastCrash.value = trace
         _lastCrashTime.value = time
-        logError("CRASH", trace.take(300))
     }
 
     fun clearLastCrash() {
@@ -91,7 +100,7 @@ object CrashStore {
 
     private fun append(level: String, tag: String, message: String) {
         val entry = DiagnosticLogEntry(
-            timestamp = synchronized(dateFormat) { dateFormat.format(Date()) },
+            timestamp = LocalDateTime.now().format(logTimeFormatter),
             level = level,
             tag = tag,
             message = message
