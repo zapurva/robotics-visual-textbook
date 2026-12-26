@@ -277,6 +277,113 @@ object LinearAlgebra {
         return SO3(svd.u * diag * svd.v.transpose()).reorthogonalize()
     }
 
+    /**
+     * Exact inverse of a general invertible 3x3 matrix via cofactors.
+     * Returns null if |det(m)| <= eps.
+     */
+    fun invert3x3(m: Mat3, eps: Double = 1e-14): Mat3? {
+        val c00 = m.m11 * m.m22 - m.m12 * m.m21
+        val c01 = -(m.m10 * m.m22 - m.m12 * m.m20)
+        val c02 = m.m10 * m.m21 - m.m11 * m.m20
+
+        val det = m.m00 * c00 + m.m01 * c01 + m.m02 * c02
+        if (abs(det) <= eps) return null
+        val invDet = 1.0 / det
+
+        val c10 = -(m.m01 * m.m22 - m.m02 * m.m21)
+        val c11 = m.m00 * m.m22 - m.m02 * m.m20
+        val c12 = -(m.m00 * m.m21 - m.m01 * m.m20)
+
+        val c20 = m.m01 * m.m12 - m.m02 * m.m11
+        val c21 = -(m.m00 * m.m12 - m.m02 * m.m10)
+        val c22 = m.m00 * m.m11 - m.m01 * m.m10
+
+        return Mat3(
+            c00 * invDet, c10 * invDet, c20 * invDet,
+            c01 * invDet, c11 * invDet, c21 * invDet,
+            c02 * invDet, c12 * invDet, c22 * invDet
+        )
+    }
+
+    /**
+     * Cyclic Jacobi eigensolver for any small real symmetric n x n matrix (e.g., 4x4, 6x6, 9x9
+     * normal matrices A^T A in DLT homography, Zhang calibration, and 8-point Fundamental Matrix).
+     * Returns eigenvalues sorted ascending (eigenvalues[0] is smallest) with corresponding columns
+     * in [SymmetricEigenN.eigenvectors].
+     */
+    fun jacobiSymmetricEigen(matrix: Array<DoubleArray>, maxSweeps: Int = 80): SymmetricEigenN {
+        val n = matrix.size
+        require(n > 0 && matrix.all { it.size == n }) { "Matrix must be non-empty and square" }
+
+        // Symmetrize & normalize scale for numerical stability
+        var maxElem = 0.0
+        val a = Array(n) { r ->
+            DoubleArray(n) { c ->
+                val v = 0.5 * (matrix[r][c] + matrix[c][r])
+                maxElem = maxOf(maxElem, abs(v))
+                v
+            }
+        }
+        val scale = if (maxElem > 0.0) maxElem else 1.0
+        if (maxElem > 0.0) {
+            for (r in 0 until n) for (c in 0 until n) a[r][c] /= scale
+        }
+
+        val v = Array(n) { r -> DoubleArray(n) { c -> if (r == c) 1.0 else 0.0 } }
+
+        for (sweep in 0 until maxSweeps) {
+            var maxOff = 0.0
+            for (p in 0 until n) {
+                for (q in p + 1 until n) {
+                    maxOff = maxOf(maxOff, abs(a[p][q]))
+                }
+            }
+            if (maxOff < 1e-14) break
+
+            for (p in 0 until n) {
+                for (q in p + 1 until n) {
+                    val apq = a[p][q]
+                    if (abs(apq) < 1e-15) continue
+
+                    val phi = 0.5 * atan2(2.0 * apq, a[q][q] - a[p][p])
+                    val c = cos(phi)
+                    val s = sin(phi)
+
+                    val app = a[p][p]
+                    val aqq = a[q][q]
+                    a[p][p] = c * c * app - 2.0 * s * c * apq + s * s * aqq
+                    a[q][q] = s * s * app + 2.0 * s * c * apq + c * c * aqq
+                    a[p][q] = 0.0
+                    a[q][p] = 0.0
+
+                    for (r in 0 until n) {
+                        if (r != p && r != q) {
+                            val arp = a[r][p]
+                            val arq = a[r][q]
+                            a[r][p] = c * arp - s * arq
+                            a[p][r] = a[r][p]
+                            a[r][q] = s * arp + c * arq
+                            a[q][r] = a[r][q]
+                        }
+                        val vrp = v[r][p]
+                        val vrq = v[r][q]
+                        v[r][p] = c * vrp - s * vrq
+                        v[r][q] = s * vrp + c * vrq
+                    }
+                }
+            }
+        }
+
+        // Sort ascending by eigenvalue: index 0 is the nullspace / smallest singular value!
+        val order = (0 until n).sortedBy { a[it][it] }
+        val sortedVals = DoubleArray(n) { i -> a[order[i]][order[i]] * scale }
+        val sortedVecs = Array(n) { colIdx ->
+            val origCol = order[colIdx]
+            DoubleArray(n) { row -> v[row][origCol] }
+        }
+        return SymmetricEigenN(eigenvalues = sortedVals, eigenvectors = sortedVecs)
+    }
+
     private fun arbitraryOrthogonal(u: Vec3): Vec3 {
         val ref = if (abs(u.z) < 0.9) Vec3.UNIT_Z else Vec3.UNIT_X
         return (u cross ref).normalized()
@@ -289,4 +396,28 @@ data class Svd3x3(
     val singularValues: Vec3,
     val v: Mat3
 )
+
+/**
+ * Symmetric n x n eigendecomposition sorted ascending by eigenvalue:
+ * - [eigenvalues][0] is the smallest eigenvalue (nullspace for homogeneous DLT systems).
+ * - [eigenvectors][k] is the unit eigenvector corresponding to [eigenvalues][k].
+ */
+data class SymmetricEigenN(
+    val eigenvalues: DoubleArray,
+    val eigenvectors: Array<DoubleArray>
+) {
+    fun smallestEigenvector(): DoubleArray = eigenvectors[0]
+
+    /**
+     * Effective singular-value condition number sigma_max / sigma_{n-1} for rank-(n-1)
+     * homogeneous least-squares systems A * x = 0 (ignoring the 1D nullspace eigenvalue[0]).
+     */
+    fun homogeneousConditionNumber(): Double {
+        if (eigenvalues.size < 2) return 1.0
+        val lMax = eigenvalues.last().coerceAtLeast(0.0)
+        val lMinNonNull = eigenvalues[1].coerceAtLeast(1e-30)
+        return sqrt(lMax / lMinNonNull)
+    }
+}
+
 
