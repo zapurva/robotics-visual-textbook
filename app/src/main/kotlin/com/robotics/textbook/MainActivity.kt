@@ -26,6 +26,7 @@ import com.robotics.textbook.ui.chapters.Chapter3Screen
 import com.robotics.textbook.ui.chapters.Chapter4Screen
 import com.robotics.textbook.ui.chapters.Chapter5Screen
 import com.robotics.textbook.ui.chapters.Chapter6Screen
+import com.robotics.textbook.ui.chapters.Chapter7Screen
 import com.robotics.textbook.ui.home.HomeScreen
 import com.robotics.textbook.ui.theme.RoboticsTextbookTheme
 import kotlinx.coroutines.Dispatchers
@@ -98,6 +99,7 @@ class MainActivity : ComponentActivity() {
                     4 -> Chapter4Screen(onBack = { currentRoute = ROUTE_HOME })
                     5 -> Chapter5Screen(onBack = { currentRoute = ROUTE_HOME })
                     6 -> Chapter6Screen(onBack = { currentRoute = ROUTE_HOME })
+                    7 -> Chapter7Screen(onBack = { currentRoute = ROUTE_HOME })
                     else -> HomeScreen(
                         capabilities = capabilities,
                         onOpenChapter = { num -> currentRoute = num },

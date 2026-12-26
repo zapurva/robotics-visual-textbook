@@ -100,7 +100,7 @@ private val TRACK_2_CHAPTERS = listOf(
         title = "Planar Homographies & DLT",
         subtitle = "Projective plane P², normalized DLT, 4-point rectification & planar AR overlay.",
         concepts = "H ∈ PGL(3) • Hartley DLT • Decomposition",
-        available = false
+        available = true
     ),
     ChapterEntry(
         number = 8,
