@@ -47,8 +47,8 @@ private val VIO_FACTOR_GRAPH_SVG = """
   <text x="223" y="111" fill="#FBBF24" font-size="9" font-family="monospace">ΔR,v,p</text>
 
   <!-- High-rate IMU packet ticks underneath -->
-  <text x="86" y="138" fill="#FBBF24" font-size="8.5" font-family="monospace">|||||| 200–400 Hz IMU ||||||</text>
-  <text x="18" y="160" fill="#CBD5E1" font-size="9.5" font-family="monospace">Vision gives sharp geometry • IMU gives metric scale s &amp; g_W!</text>
+  <text x="180" y="138" text-anchor="middle" fill="#FBBF24" font-size="8.5" font-family="monospace">|||||| 200 Hz IMU Preintegration ||||||</text>
+  <text x="180" y="161" text-anchor="middle" fill="#CBD5E1" font-size="8.5" font-family="monospace">Vision gives sharp geometry • IMU gives metric scale s &amp; g_W</text>
 </svg>
 """.trimIndent()
 
@@ -56,28 +56,31 @@ private val HAND_EYE_SVG = """
 <svg viewBox="0 0 360 155" xmlns="http://www.w3.org/2000/svg">
   <rect x="0" y="0" width="360" height="155" fill="#0B101B" rx="8"/>
   <!-- Smartphone outline (portrait) -->
-  <rect x="28" y="22" width="84" height="114" rx="10" fill="#111827" stroke="#475569" stroke-width="1.8"/>
-  <circle cx="70" cy="40" r="6" fill="#0F172A" stroke="#38BDF8" stroke-width="1.6"/>
-  <!-- IMU Frame {B} in center -->
-  <circle cx="70" cy="88" r="3" fill="#FBBF24"/>
-  <line x1="70" y1="88" x2="102" y2="88" stroke="#F43F5E" stroke-width="2"/>
-  <text x="98" y="83" fill="#F43F5E" font-size="9" font-family="monospace">X_B</text>
-  <line x1="70" y1="88" x2="70" y2="58" stroke="#10B981" stroke-width="2"/>
-  <text x="74" y="64" fill="#10B981" font-size="9" font-family="monospace">Y_B</text>
-  <text x="36" y="106" fill="#FBBF24" font-size="8.5" font-family="monospace">IMU {B} (+Z out)</text>
+  <rect x="24" y="18" width="92" height="120" rx="10" fill="#111827" stroke="#475569" stroke-width="1.8"/>
+  <circle cx="64" cy="36" r="5.5" fill="#0F172A" stroke="#38BDF8" stroke-width="1.6"/>
+  <!-- Camera Frame {C} near lens with labeled axes -->
+  <line x1="64" y1="36" x2="90" y2="36" stroke="#38BDF8" stroke-width="1.6"/>
+  <text x="92" y="39" fill="#38BDF8" font-size="8" font-family="monospace">X_C</text>
+  <line x1="64" y1="36" x2="64" y2="54" stroke="#38BDF8" stroke-width="1.6"/>
+  <text x="68" y="55" fill="#38BDF8" font-size="8" font-family="monospace">Y_C</text>
+  <text x="30" y="32" fill="#38BDF8" font-size="8" font-family="monospace">Cam {C}</text>
 
-  <!-- Camera Frame {C} near lens -->
-  <line x1="70" y1="40" x2="96" y2="40" stroke="#38BDF8" stroke-width="1.6"/>
-  <line x1="70" y1="40" x2="70" y2="54" stroke="#38BDF8" stroke-width="1.6"/>
-  <text x="34" y="34" fill="#38BDF8" font-size="8.5" font-family="monospace">Cam {C}</text>
+  <!-- IMU Frame {B} in center (kept neatly inside bezel) -->
+  <circle cx="64" cy="92" r="3" fill="#FBBF24"/>
+  <line x1="64" y1="92" x2="94" y2="92" stroke="#F43F5E" stroke-width="2"/>
+  <text x="96" y="95" fill="#F43F5E" font-size="8" font-family="monospace">X_B</text>
+  <line x1="64" y1="92" x2="64" y2="66" stroke="#10B981" stroke-width="2"/>
+  <text x="68" y="72" fill="#10B981" font-size="8" font-family="monospace">Y_B</text>
+  <text x="70" y="114" text-anchor="middle" fill="#FBBF24" font-size="8.5" font-family="monospace">IMU {B}</text>
+  <text x="70" y="126" text-anchor="middle" fill="#94A3B8" font-size="8" font-family="monospace">(+Z_B out)</text>
 
   <!-- Hand-Eye equation box on right -->
-  <rect x="132" y="22" width="212" height="114" rx="8" fill="#0F172A" stroke="#334155" stroke-width="1.2"/>
-  <text x="144" y="44" fill="#38BDF8" font-size="10.5" font-family="monospace" font-weight="bold">Hand-Eye Extrinsics R_CB</text>
-  <text x="144" y="65" fill="#F8FAFC" font-size="10.5" font-family="monospace">ΔR_C · R_CB = R_CB · ΔR_B</text>
-  <text x="144" y="86" fill="#FBBF24" font-size="10" font-family="monospace">log(ΔR_C) = R_CB · log(ΔR_B)</text>
-  <text x="144" y="106" fill="#10B981" font-size="9.5" font-family="monospace">Solved via Ch 4 Wahba SVD!</text>
-  <text x="144" y="124" fill="#94A3B8" font-size="9" font-family="monospace">Android Portrait: diag(1,-1,-1)</text>
+  <rect x="130" y="18" width="216" height="120" rx="8" fill="#0F172A" stroke="#334155" stroke-width="1.2"/>
+  <text x="142" y="40" fill="#38BDF8" font-size="10.5" font-family="monospace" font-weight="bold">Hand-Eye Extrinsics R_CB</text>
+  <text x="142" y="62" fill="#F8FAFC" font-size="10.5" font-family="monospace">ΔR_C · R_CB = R_CB · ΔR_B</text>
+  <text x="142" y="84" fill="#FBBF24" font-size="10" font-family="monospace">Log(ΔR_C) = R_CB · Log(ΔR_B)</text>
+  <text x="142" y="106" fill="#10B981" font-size="9.5" font-family="monospace">Solved via Ch 4 Wahba SVD!</text>
+  <text x="142" y="125" fill="#94A3B8" font-size="9" font-family="monospace">Portrait Back: diag(1,−1,−1)</text>
 </svg>
 """.trimIndent()
 
@@ -85,9 +88,9 @@ val CHAPTER_10_TEXTBOOK = TextbookChapter(
     number = 10,
     title = "Visual-Inertial Fusion & Nonlinear Optimization on SE(3)",
     subtitle = "The capstone synthesis of Track 1 (IMU + Lie theory) and Track 2 (Camera2 + projective geometry): nonlinear Huber PnP on SE(3), Camera–IMU hand-eye calibration, Forster on-manifold IMU preintegration, and monocular metric scale & gravity recovery.",
-    prerequisites = "Chapters 1–5 (IMU physics, SO(3) exp/log & Jacobians, Wahba SVD, biases) and Chapters 6–9 (SE(3), pinhole K, Essential matrix E, DLT triangulation).",
+    prerequisites = "Chapters 1–5 (IMU physics, SO(3) Exp/Log & Jacobians, Wahba SVD, biases) and Chapters 6–9 (SE(3), pinhole K, Essential matrix E, DLT triangulation).",
     notation = listOf(
-        NotationItem("""\delta\boldsymbol{\xi} = [\delta\boldsymbol{\rho};\,\delta\boldsymbol{\phi}] \in \mathbb{R}^6""", """Left-multiplicative \(\mathfrak{se}(3)\) pose increment updating \(T_{CW} \leftarrow \exp(\delta\boldsymbol{\xi}^\wedge) T_{CW}\)."""),
+        NotationItem("""\delta\boldsymbol{\xi} = [\delta\boldsymbol{\rho};\,\delta\boldsymbol{\phi}] \in \mathbb{R}^6""", """Left-multiplicative \(\mathfrak{se}(3)\) pose increment updating \(T_{CW} \leftarrow \mathrm{Exp}(\delta\boldsymbol{\xi})\,T_{CW} = \exp([\delta\boldsymbol{\xi}]_\wedge)\,T_{CW}\)."""),
         NotationItem("""\rho_\delta(e)""", """**Huber robust M-estimator** transitioning from quadratic \(L_2\) to linear \(L_1\) above residual threshold \(\delta\)."""),
         NotationItem("""R_{CB} \in SO(3)""", """**Camera–IMU extrinsic rotation** mapping body-frame vectors into camera frame: \(\mathbf{v}_C = R_{CB}\mathbf{v}_B\)."""),
         NotationItem("""(\Delta\tilde{R}_{ij},\,\Delta\tilde{\mathbf{v}}_{ij},\,\Delta\tilde{\mathbf{p}}_{ij})""", """**Forster preintegrated IMU factor** summarizing hundreds of high-rate IMU samples in Keyframe \(i\)'s local frame."""),
@@ -114,7 +117,7 @@ Fusing both sensors into a **Visual-Inertial Odometry (VIO)** factor graph creat
         TextbookBlock.Prose(
             """Once we have a map of 3D landmarks \(\{\mathbf{P}_i \in \mathbb{R}^3\}\) (from Chapter 9 triangulation or a known 3D object) and their 2D pixel detections \(\{\mathbf{u}_i\}\) in a new frame, **Perspective-n-Point (PnP)** finds the camera pose \(T_{CW} \in SE(3)\) minimizing pixel reprojection error.
 
-Just as Chapter 8 avoided Euler-angle singularities with \(\mathfrak{so}(3)\) tangent updates, modern SLAM engines (ORB-SLAM3, VINS-Mono, GTSAM) optimize directly on the **\(SE(3)\) Lie group** via left-multiplicative twist increments \(T_{CW} \leftarrow \exp(\delta\boldsymbol{\xi}^\wedge) T_{CW}\). Crucially, real feature matchers always contain 5–30% false matches (**outliers**). Ordinary \(L_2\) least squares squares those outliers and drags the estimated camera pose wildly off-target; replacing \(\frac{1}{2}e^2\) with a **Huber M-estimator** down-weights any residual \(e_i > \delta\) via Iteratively Reweighted Least Squares (IRLS) weight \(w_i = \delta / e_i\):"""
+Just as Chapter 8 avoided Euler-angle singularities with \(\mathfrak{so}(3)\) tangent updates, modern SLAM engines (ORB-SLAM3, VINS-Mono, GTSAM) optimize directly on the **\(SE(3)\) Lie group** via **left-multiplicative** camera-frame twist increments \(T_{CW} \leftarrow \mathrm{Exp}(\delta\boldsymbol{\xi})\,T_{CW} = \exp([\delta\boldsymbol{\xi}]_\wedge)\,T_{CW}\) (whereas Track 1's ES-EKF used right-multiplicative body-frame perturbations \(R \leftarrow R\,\mathrm{Exp}(\delta\boldsymbol{\theta})\); acting on the left perturbs camera-frame points \(\mathbf{p}_c = T_{CW}\mathbf{P}_i\) directly and yields a crisp camera-frame Jacobian!). Crucially, real feature matchers always contain 5–30% false matches (**outliers**). Ordinary \(L_2\) least squares squares those outliers and drags the estimated camera pose wildly off-target; replacing \(\frac{1}{2}e^2\) with a **Huber M-estimator** down-weights any residual \(e_i > \delta\) via Iteratively Reweighted Least Squares (IRLS) weight \(w_i = \delta / e_i\):"""
         ),
         TextbookBlock.Equation(
             latex = """\min_{T_{CW}\in SE(3)} \sum_{i=1}^N \rho_\delta\!\left(\left\|\pi(T_{CW}\mathbf{P}_i) - \mathbf{u}_i\right\|_2\right), \qquad \left(\sum_i w_i J_i^\top J_i + \mu D\right)\delta\boldsymbol{\xi} = -\sum_i w_i J_i^\top \mathbf{r}_i""",
@@ -124,7 +127,7 @@ Just as Chapter 8 avoided Euler-angle singularities with \(\mathfrak{so}(3)\) ta
             title = "Derive the Exact 2×6 Analytical SE(3) PnP Jacobian",
             steps = listOf(
                 DerivationStep(
-                    prose = """**1. Perturb the camera-frame 3D point \(\mathbf{p}_c = T_{CW}\mathbf{P}_i = (X, Y, Z)^\top\):** Applying a left twist \(\exp(\delta\boldsymbol{\xi}^\wedge) \approx I + \begin{bmatrix}[\delta\boldsymbol{\phi}]_\times & \delta\boldsymbol{\rho} \\ \mathbf{0}^\top & 0\end{bmatrix}\) yields:""",
+                    prose = """**1. Perturb the camera-frame 3D point \(\mathbf{p}_c = T_{CW}\mathbf{P}_i = (X, Y, Z)^\top\):** Applying a left twist \(\mathrm{Exp}(\delta\boldsymbol{\xi}) = \exp([\delta\boldsymbol{\xi}]_\wedge) \approx I + \begin{bmatrix}[\delta\boldsymbol{\phi}]_\times & \delta\boldsymbol{\rho} \\ \mathbf{0}^\top & 0\end{bmatrix}\) yields:""",
                     equationLatex = """\delta\mathbf{p}_c = \delta\boldsymbol{\rho} + \delta\boldsymbol{\phi} \times \mathbf{p}_c = \begin{bmatrix} I_3 & -[\mathbf{p}_c]_\times \end{bmatrix} \begin{bmatrix} \delta\boldsymbol{\rho} \\ \delta\boldsymbol{\phi} \end{bmatrix}"""
                 ),
                 DerivationStep(
@@ -137,18 +140,18 @@ Just as Chapter 8 avoided Euler-angle singularities with \(\mathfrak{so}(3)\) ta
         // 10.3
         TextbookBlock.Heading("10.3", "Camera–IMU Hand-Eye Extrinsics & Forster Preintegration"),
         TextbookBlock.Prose(
-            """Before fusing camera and IMU data, both sensors must speak the **same coordinate frame** via the rigid extrinsic rotation \(R_{CB} \in SO(3)\) (and small lever arm \(\mathbf{t}_{CB}\)). Across any motion interval \(k\), the camera's visual relative rotation \(\Delta R_{C,k}\) and the IMU's integrated body rotation \(\Delta R_{B,k}\) obey the similarity law \(\Delta R_{C,k} R_{CB} = R_{CB} \Delta R_{B,k}\). Taking the \(\mathfrak{so}(3)\) logarithm reduces hand-eye calibration directly to **Chapter 4's Wahba SVD problem**: \(\log(\Delta R_{C,k}) = R_{CB}\log(\Delta R_{B,k})\)!"""
+            """Before fusing camera and IMU data, both sensors must speak the **same coordinate frame** via the rigid extrinsic rotation \(R_{CB} \in SO(3)\) (and small lever arm \(\mathbf{t}_{CB}\)). Across any motion interval \(k\), the camera's visual relative rotation \(\Delta R_{C,k}\) and the IMU's integrated body rotation \(\Delta R_{B,k}\) obey the similarity law \(\Delta R_{C,k} R_{CB} = R_{CB} \Delta R_{B,k}\). Taking Solà's capitalized vectorized logarithm \(\mathrm{Log}: SO(3) \to \mathbb{R}^3\) (from Chapter 2) reduces hand-eye calibration directly to **Chapter 4's Wahba SVD problem**: \(\mathrm{Log}(\Delta R_{C,k}) = R_{CB}\,\mathrm{Log}(\Delta R_{B,k})\) (requiring rotations around at least 2 non-collinear axes so \(R_{CB}\) is fully observable)!"""
         ),
         TextbookBlock.Diagram(
             svg = HAND_EYE_SVG,
             caption = "Android portrait Camera {C} vs. IMU Body {B} axes and the Hand-Eye rotation alignment equation solved directly via Chapter 4's Markley SVD."
         ),
         TextbookBlock.Prose(
-            """Next, how do we fuse 400 Hz IMU packets with 10–30 Hz visual keyframes without re-integrating thousands of samples every time an optimizer adjusts pose \(R_i\) or bias \(\mathbf{b}\)? **Forster et al. (2017) On-Manifold Preintegration** integrates gyro \(\tilde{\boldsymbol{\omega}} - \bar{\mathbf{b}}_g\) and specific force \(\tilde{\mathbf{f}} - \bar{\mathbf{b}}_a\) strictly inside **Keyframe \(i\)'s local body frame**, producing three pose-independent relative increments \((\Delta\tilde{R}_{ij}, \Delta\tilde{\mathbf{v}}_{ij}, \Delta\tilde{\mathbf{p}}_{ij})\) alongside exact first-order **bias Jacobians**:"""
+            """Next, how do we fuse 200–400 Hz IMU packets with 10–30 Hz visual keyframes without re-integrating thousands of samples every time an optimizer adjusts pose \(R_i\) or bias \(\mathbf{b}\)? **Forster et al. (2017) On-Manifold Preintegration** integrates gyro \(\tilde{\boldsymbol{\omega}} - \bar{\mathbf{b}}_g\) and specific force \(\tilde{\mathbf{f}} - \bar{\mathbf{b}}_a\) strictly inside **Keyframe \(i\)'s local body frame**, producing three pose-independent relative increments \((\Delta\tilde{R}_{ij}, \Delta\tilde{\mathbf{v}}_{ij}, \Delta\tilde{\mathbf{p}}_{ij})\) alongside exact first-order **bias Jacobians**:"""
         ),
         TextbookBlock.Equation(
-            latex = """\Delta\tilde{R}_{ij}(\mathbf{b}_g) \approx \Delta\tilde{R}_{ij}(\bar{\mathbf{b}}_g)\exp\!\left(J^R_{b_g}\delta\mathbf{b}_g\right), \quad \Delta\tilde{\mathbf{p}}_{ij}(\mathbf{b}) \approx \Delta\tilde{\mathbf{p}}_{ij}(\bar{\mathbf{b}}) + J^p_{b_g}\delta\mathbf{b}_g + J^p_{b_a}\delta\mathbf{b}_a""",
-            caption = "O(1) first-order bias correction: when biases change during optimization, zero raw IMU re-integration is required!"
+            latex = """\Delta\tilde{R}_{ij}(\mathbf{b}_g) \approx \Delta\tilde{R}_{ij}(\bar{\mathbf{b}}_g)\,\mathrm{Exp}\!\left(J^R_{b_g}\delta\mathbf{b}_g\right), \quad \Delta\tilde{\mathbf{p}}_{ij}(\mathbf{b}) \approx \Delta\tilde{\mathbf{p}}_{ij}(\bar{\mathbf{b}}) + J^p_{b_g}\delta\mathbf{b}_g + J^p_{b_a}\delta\mathbf{b}_a""",
+            caption = "O(1) first-order bias correction using Solà's capitalized Exp map: when biases change during optimization, zero raw IMU re-integration is required!"
         ),
 
         // 10.4
@@ -177,23 +180,23 @@ Just as Chapter 8 avoided Euler-angle singularities with \(\mathfrak{so}(3)\) ta
         ),
         TextbookBlock.LabCheckpoint(
             title = "Test Huber SE(3) PnP & Trigger Constant-Velocity Scale Unobservability",
-            prompt = """Open the **PnP & VIO Sandbox**!
+            prompt = """Open the **PnP & VIO Sim** tab!
 • In **SE(3) Huber PnP**: crank **Outliers** to 25% and compare **L2** (pulled off-target in red) vs **Huber IRLS** (locked onto ground truth in green) in OpenGL 3D!
 • In **VIO Scale Sim**: dial **Trajectory Acceleration** down to `0.0 m/s²` to witness Martinelli's theorem live as `κ(A)` explodes and metric scale becomes unobservable, then excite acceleration to recover exact `s` and `‖g‖ = 9.81 m/s²`!""",
-            buttonLabel = "Launch PnP & VIO Sandbox",
+            buttonLabel = "Launch PnP & VIO Sim",
             targetLabKey = "sandbox"
         ),
         TextbookBlock.Callout(
             kind = CalloutKind.HARDWARE,
-            title = "Live OnePlus 13S Capstone: Real Camera2 + 200 Hz IMU Fusion",
-            body = """In the **Live Camera + IMU** tab, your phone streams both `ImuSensorHub` (gyroscope + accelerometer) and `Camera2Controller` simultaneously:
-1. Hold your phone steady for 0.5 s aimed at a textured 3D desk/room and tap **Start VIO Capture** (locks Keyframe 1 & measures resting gravity \(\mathbf{g}_W\)).
-2. Smoothly **sidestep & accelerate 25–40 cm sideways** over ~1.5 s: the app runs real-time **Forster IMU Preintegration**, automatically captures **Keyframe 2 (mid)** and **Keyframe 3 (end)**, runs 8-Point RANSAC + Cheirality, compares **Visual vs. IMU rotations**, and solves the linear VIO system to estimate your **actual sidestep distance in centimeters** and render a **gravity-aligned metric 3D cloud**!"""
+            title = "Live Smartphone Capstone: Real Camera2 + 200 Hz IMU Fusion",
+            body = """In the **Live Camera+IMU** tab, your phone streams both `ImuSensorHub` (200 Hz gyroscope + accelerometer ring buffer) and `Camera2Controller` (YUV `ImageReader` with hardware `SENSOR_TIMESTAMP`) simultaneously:
+1. Aim at a textured 3D desk/room and tap **Start 1.6s Live VIO Sidestep Capture**: hold steady during the automatic **0.3 s** resting-gravity hold (locks **KF0** & measures \(\mathbf{g}_W\)).
+2. Smoothly **sidestep & accelerate 25–40 cm sideways** over **1.6 s**: the app captures **KF1 (mid)** and **KF2 (end)** with hardware frame timestamps, preintegrates IMU samples strictly over \([t_{\text{KF0}}, t_{\text{KF1}}]\) and \([t_{\text{KF1}}, t_{\text{KF2}}]\), runs 8-Point RANSAC + Cheirality + Huber SE(3) PnP, compares **Visual vs. IMU rotations** via \(R_{CB}\), and solves the linear VIO system via Householder QR to estimate your **actual sidestep distance in centimeters** and render a **gravity-aligned metric 3D cloud**!"""
         ),
         TextbookBlock.LabCheckpoint(
             title = "Run Full Live Visual-Inertial Metric Scale Recovery on Your Phone",
-            prompt = """Launch the **Live Camera + IMU** capstone lab! Sidestep your phone 25–40 cm sideways to fuse live Camera2 features with live Forster IMU preintegration and measure your real displacement in centimeters!""",
-            buttonLabel = "Launch Live Camera + IMU Lab",
+            prompt = """Launch the **Live Camera+IMU** capstone lab! Sidestep your phone 25–40 cm sideways to fuse live Camera2 frames with 200 Hz Forster IMU preintegration and measure your real displacement in centimeters!""",
+            buttonLabel = "Launch Live Camera+IMU Lab",
             targetLabKey = "live_vio"
         )
     ),

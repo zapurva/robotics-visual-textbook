@@ -12,15 +12,15 @@ private val EPIPOLAR_GEOMETRY_SVG = """
   <rect x="0" y="0" width="360" height="185" fill="#0B101B" rx="8"/>
   <!-- Epipolar plane triangle fill -->
   <polygon points="55,148 305,148 188,24" fill="rgba(56,189,248,0.10)" stroke="#38BDF8" stroke-width="1.2" stroke-dasharray="4,3"/>
-  <!-- Baseline C1 - C2 -->
+  <!-- Baseline C1 - C2 (in Cam 1 frame: B = -R^T t) -->
   <line x1="55" y1="148" x2="305" y2="148" stroke="#F43F5E" stroke-width="2.2"/>
-  <text x="148" y="164" fill="#F43F5E" font-size="10" font-family="monospace">Baseline t (C₁ → C₂)</text>
+  <text x="180" y="165" text-anchor="middle" fill="#F43F5E" font-size="9.5" font-family="monospace">Baseline B = −Rᵀt (C₁ → C₂)</text>
   <!-- Left & Right Image Planes -->
   <polygon points="88,72 132,88 132,162 88,146" fill="rgba(56,189,248,0.16)" stroke="#38BDF8" stroke-width="1.6"/>
   <polygon points="272,72 228,88 228,162 272,146" fill="rgba(251,191,36,0.16)" stroke="#FBBF24" stroke-width="1.6"/>
-  <!-- Epipolar lines l1, l2 on image planes -->
-  <line x1="104" y1="98" x2="128" y2="148" stroke="#10B981" stroke-width="2"/>
-  <line x1="256" y1="98" x2="232" y2="148" stroke="#10B981" stroke-width="2"/>
+  <!-- Exact epipolar lines l1 through (e1=(128,148), u1=(112,94.9)) and l2 through (e2=(232,148), u2=(248,87.6)) -->
+  <line x1="108.5" y1="83.2" x2="128" y2="148" stroke="#10B981" stroke-width="2"/>
+  <line x1="249.3" y1="82.8" x2="232" y2="148" stroke="#10B981" stroke-width="2"/>
   <text x="90" y="66" fill="#38BDF8" font-size="9.5" font-family="monospace">Image 1</text>
   <text x="234" y="66" fill="#FBBF24" font-size="9.5" font-family="monospace">Image 2</text>
   <!-- Rays C1->X and C2->X -->
@@ -29,17 +29,17 @@ private val EPIPOLAR_GEOMETRY_SVG = """
   <!-- 3D Point X -->
   <circle cx="188" cy="24" r="4.5" fill="#10B981"/>
   <text x="196" y="27" fill="#10B981" font-size="10.5" font-family="monospace">X ∈ ℝ³ (parallax α)</text>
-  <!-- Projected pixels u1, u2 -->
-  <circle cx="112" cy="96" r="3.8" fill="#38BDF8"/>
-  <text x="95" y="96" fill="#F8FAFC" font-size="9.5" font-family="monospace">u₁</text>
-  <circle cx="248" cy="96" r="3.8" fill="#FBBF24"/>
-  <text x="255" y="96" fill="#F8FAFC" font-size="9.5" font-family="monospace">u₂</text>
+  <!-- Projected pixels u1, u2 on exact rays -->
+  <circle cx="112.0" cy="94.9" r="3.8" fill="#38BDF8"/>
+  <text x="94" y="96" fill="#F8FAFC" font-size="9.5" font-family="monospace">u₁</text>
+  <circle cx="248.0" cy="87.6" r="3.8" fill="#FBBF24"/>
+  <text x="255" y="90" fill="#F8FAFC" font-size="9.5" font-family="monospace">u₂</text>
   <!-- Epipoles e1, e2 -->
   <circle cx="128" cy="148" r="3.8" fill="#F43F5E"/>
-  <text x="122" y="141" fill="#F43F5E" font-size="9.5" font-family="monospace">e₁</text>
+  <text x="115" y="142" fill="#F43F5E" font-size="9.5" font-family="monospace">e₁</text>
   <circle cx="232" cy="148" r="3.8" fill="#F43F5E"/>
-  <text x="225" y="141" fill="#F43F5E" font-size="9.5" font-family="monospace">e₂</text>
-  <text x="242" y="128" fill="#10B981" font-size="9.5" font-family="monospace">l₂ = Fu₁</text>
+  <text x="236" y="142" fill="#F43F5E" font-size="9.5" font-family="monospace">e₂</text>
+  <text x="243" y="128" fill="#10B981" font-size="9.5" font-family="monospace">l₂ = Fu₁</text>
   <!-- Camera Centers -->
   <circle cx="55" cy="148" r="4.5" fill="#F8FAFC"/>
   <text x="34" y="165" fill="#38BDF8" font-size="10" font-family="monospace">C₁</text>
@@ -122,7 +122,7 @@ Even though a pixel \(\mathbf{u}_1\) in View 1 no longer determines a unique pix
         ),
         TextbookBlock.Diagram(
             svg = EPIPOLAR_GEOMETRY_SVG,
-            caption = "The coplanarity of rays C₁→X, C₂→X, and baseline t confines the matching pixel u₂ to the 1D epipolar line l₂ = Fu₁ passing through epipole e₂."
+            caption = "The coplanarity of rays C₁→X, C₂→X, and baseline B = −Rᵀt (C₁→C₂) confines the matching pixel u₂ to the 1D epipolar line l₂ = Fu₁ passing through epipole e₂."
         ),
 
         // 9.2

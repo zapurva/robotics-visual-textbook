@@ -416,7 +416,7 @@ private fun VioAndPnPSandbox(
 
         if (mode == Sandbox10Mode.PNP_SE3) {
             LatexFormulaCard(
-                latex = """T_{CW} \leftarrow \exp(\delta\boldsymbol{\xi}^\wedge)\,T_{CW}, \qquad \left(\sum w_i J_i^\top J_i + \mu D\right)\delta\boldsymbol{\xi} = -\sum w_i J_i^\top \mathbf{r}_i""",
+                latex = """T_{CW} \leftarrow \exp([\delta\boldsymbol{\xi}]_\wedge)\,T_{CW}, \qquad \left(\sum w_i J_i^\top J_i + \mu D\right)\delta\boldsymbol{\xi} = -\sum w_i J_i^\top \mathbf{r}_i""",
                 accentHex = "#38BDF8"
             )
 
