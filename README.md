@@ -4,8 +4,8 @@ An interactive, ground-up Android visual textbook for robotics covering **IMUs, 
 
 ## Architecture
 
-- **`:core-math`** — 100% pure-Kotlin, platform-independent robotics math library (`Vec3`, `Mat3`, `SO3`, `Quat`) with JUnit unit tests.
-- **`:app`** — Jetpack Compose UI + custom **OpenGL ES 3.0** 3D visualizer + Android `SensorManager` hub + built-in **Hardware & Crash Diagnostics** viewer (designed for smooth phone-only iteration without needing a desktop debugger).
+- **`:core-math`** — 100% pure-Kotlin, platform-independent robotics math library covering Track 1 (`Vec3`, `Mat3`, `SO3`, `Quat`, `CalibrationAndNoise`, `StaticAttitude`, `ManifoldFilters`, `LinearAlgebra` direct thin SVD/QR & eigensolvers) and Track 2 (`SE3`, `CameraModel`, `Homography`, `CameraCalibration`, `EpipolarGeometry`, `ImageFeatures`, `VisualInertial`) with comprehensive JUnit unit tests.
+- **`:app`** — Jetpack Compose UI + offline KaTeX textbook reader + custom **OpenGL ES 3.0** 3D visualizer + Android `SensorManager` hub + **`Camera2Controller`** (manual focus lock, OIS control, 4-orientation intrinsics/preview crop, and hardware-timestamped `YUV_420_888` frame capture) + built-in **Hardware & Crash Diagnostics** viewer (designed for smooth phone-only iteration without needing a desktop debugger).
 
 ## Curriculum Roadmap
 

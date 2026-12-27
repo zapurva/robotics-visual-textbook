@@ -161,7 +161,7 @@ Just as Chapter 8 avoided Euler-angle singularities with \(\mathfrak{so}(3)\) ta
         ),
         TextbookBlock.Equation(
             latex = """s\,(\bar{\mathbf{p}}_{k+1} - \bar{\mathbf{p}}_k) - \mathbf{v}_k \Delta t_k - \frac{1}{2}\mathbf{g}_W \Delta t_k^2 = R_{WB_k}\,\Delta\tilde{\mathbf{p}}_{k,k+1}, \qquad \mathbf{v}_{k+1} - \mathbf{v}_k - \mathbf{g}_W \Delta t_k = R_{WB_k}\,\Delta\tilde{\mathbf{v}}_{k,k+1}""",
-            caption = "VINS-Mono / Martinelli linear visual-inertial alignment: 100% closed-form linear least squares recovering metric scale s (meters/unit) AND gravity direction g_W simultaneously!"
+            caption = """VINS-Mono / Martinelli linear visual-inertial alignment: 100% closed-form linear least squares recovering metric scale \(s\) (meters/unit) AND gravity vector \(\mathbf{g}_W\) simultaneously!"""
         ),
         TextbookBlock.Derivation(
             title = "Observability Theorem: Why Constant-Velocity Motion Makes Scale Unobservable",
@@ -202,15 +202,15 @@ Just as Chapter 8 avoided Euler-angle singularities with \(\mathfrak{so}(3)\) ta
     ),
     selfChecks = listOf(
         SelfCheckQuestion(
-            question = """Why does Forster IMU preintegration integrate gyro and accelerometer readings in Keyframe i's local frame instead of the global world frame?""",
+            question = """Why does Forster IMU preintegration integrate gyro and accelerometer readings in Keyframe \(i\)'s local frame instead of the global world frame?""",
             answer = """In world-frame integration, changing Keyframe \(i\)'s orientation \(R_i\) or velocity \(\mathbf{v}_i\) during nonlinear bundle adjustment changes the rotated accelerations \(R(t)\mathbf{f}(t)\) at every millisecond, forcing a costly re-integration of hundreds of raw IMU samples on every LM iteration. Preintegrating in Keyframe \(i\)'s local frame makes \((\Delta\tilde{R}_{ij}, \Delta\tilde{\mathbf{v}}_{ij}, \Delta\tilde{\mathbf{p}}_{ij})\) completely independent of \((R_i, \mathbf{v}_i, \mathbf{p}_i)\), and first-order bias Jacobians update biases in \(O(1)\) time."""
         ),
         SelfCheckQuestion(
-            question = """Why does a camera-IMU robot moving at strictly constant velocity along a straight rail fail to recover monocular metric scale s, even with a perfect noise-free IMU and camera?""",
+            question = """Why does a camera-IMU robot moving at strictly constant velocity along a straight rail fail to recover monocular metric scale \(s\), even with a perfect noise-free IMU and camera?""",
             answer = """At constant velocity (\(\mathbf{a}_W = \mathbf{0}\)), the accelerometer measures only pure rotated gravity \(-R^\top \mathbf{g}_W\) and carries zero information about how fast the robot is translating. Scaling the unknown metric scale \(s\) and every velocity \(\mathbf{v}_k\) by the same constant \(\alpha\) leaves every single visual-inertial constraint identically satisfied, creating a strict nullspace in the linear alignment matrix \(A\)."""
         ),
         SelfCheckQuestion(
-            question = """Why does Huber IRLS PnP on SE(3) resist 25% gross pixel outliers so much better than standard L2 Gauss–Newton?""",
+            question = """Why does Huber IRLS PnP on \(SE(3)\) resist 25% gross pixel outliers so much better than standard \(L_2\) Gauss–Newton?""",
             answer = """In \(L_2\) least squares, an outlier with residual \(e = 60\text{ px}\) contributes a gradient pull proportional to \(60\) (and squared cost \(3600\)), overpowering dozens of \(0.3\text{ px}\) inliers. Under a Huber kernel with \(\delta = 2.5\text{ px}\), its IRLS weight drops to \(w = \delta / e \approx 0.04\), capping its gradient pull to a constant \(\delta = 2.5\) so the consensus of inliers dominates the \(SE(3)\) update."""
         )
     )
