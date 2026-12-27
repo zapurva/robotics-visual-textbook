@@ -121,7 +121,7 @@ private val TRACK_2_CHAPTERS = listOf(
         title = "Visual-Inertial Fusion & SE(3) Optimization",
         subtitle = "Camera–IMU extrinsics, PnP on SE(3), IMU preintegration & metric scale recovery.",
         concepts = "PnP Gauss–Newton • Preintegration • VIO scale",
-        available = false
+        available = true
     )
 )
 
