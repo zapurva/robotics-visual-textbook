@@ -105,9 +105,9 @@ private val TRACK_2_CHAPTERS = listOf(
     ChapterEntry(
         number = 8,
         title = "Camera Calibration (Zhang's Method)",
-        subtitle = "Absolute conic ω = K⁻ᵀK⁻¹, multi-view checkerboard calibration & Gauss–Newton.",
-        concepts = "IAC ω • Multi-plane H • Reprojection error",
-        available = false
+        subtitle = "Absolute conic ω = K⁻ᵀK⁻¹, Schur-LM refinement & 3-mode live calibration.",
+        concepts = "IAC ω • Checkerboard snap • Pure-rotation H",
+        available = true
     ),
     ChapterEntry(
         number = 9,
