@@ -99,7 +99,7 @@ object CameraCalibration {
         imageHeight: Int,
         zeroSkew: Boolean = true
     ): ZhangClosedFormResult? {
-        val minViews = if (zeroSkew) 3 else 3
+        val minViews = if (zeroSkew) 2 else 3
         if (views.size < minViews) return null
 
         // Similarity transform S normalizing image coordinates to roughly [-0.5, 0.5]
@@ -216,12 +216,26 @@ object CameraCalibration {
             return null
         }
 
-        val intrinsics = CameraIntrinsics(fx, fy, cx, cy, imageWidth, imageHeight)
+        val intrinsics = CameraIntrinsics(
+            fx = fx,
+            fy = fy,
+            cx = cx,
+            cy = cy,
+            width = imageWidth,
+            height = imageHeight,
+            skew = if (zeroSkew) 0.0 else skew
+        )
 
-        // Recover per-view SE(3) poses T_CW = [R_i | t_i]
+        // Recover per-view SE(3) poses T_CW = [R_i | t_i] using each view's target centroid for cheirality
         val poses = ArrayList<SE3>(views.size)
-        for (h in homographies) {
-            val pose = HomographySolver.decomposePlanarPose(h, intrinsics) ?: return null
+        for (i in homographies.indices) {
+            val pts = views[i].planePoints
+            val centroid = if (pts.isNotEmpty()) {
+                Vec2(pts.sumOf { it.x } / pts.size, pts.sumOf { it.y } / pts.size)
+            } else {
+                Vec2.ZERO
+            }
+            val pose = HomographySolver.decomposePlanarPose(homographies[i], intrinsics, centroid) ?: return null
             poses.add(pose)
         }
 
@@ -256,6 +270,9 @@ object CameraCalibration {
         maxIterations: Int = 30
     ): CalibrationLmResult {
         require(views.size == initialPoses.size && views.isNotEmpty())
+        require(views.all { it.planePoints.size == it.imagePoints.size && it.planePoints.isNotEmpty() }) {
+            "Each calibration view must have equal, non-empty planePoints and imagePoints"
+        }
 
         val totalPoints = views.sumOf { it.planePoints.size }
         val useDist = refineDistortion && totalPoints >= 16
@@ -266,12 +283,24 @@ object CameraCalibration {
         var fy = initialIntrinsics.fy
         var cx = initialIntrinsics.cx
         var cy = initialIntrinsics.cy
-        var k1 = if (useDist) initialDistortion.k1 else 0.0
-        var k2 = if (useDist) initialDistortion.k2 else 0.0
+        val skewFixed = initialIntrinsics.skew
+        var k1 = initialDistortion.k1
+        var k2 = initialDistortion.k2
+        val p1Fixed = initialDistortion.p1
+        val p2Fixed = initialDistortion.p2
+        val k3Fixed = initialDistortion.k3
         var poses = initialPoses.toList()
 
-        fun curIntrinsics() = CameraIntrinsics(fx, fy, cx, cy, initialIntrinsics.width, initialIntrinsics.height)
-        fun curDist() = DistortionCoeffs(k1 = k1, k2 = k2)
+        fun curIntrinsics() = CameraIntrinsics(
+            fx = fx,
+            fy = fy,
+            cx = cx,
+            cy = cy,
+            width = initialIntrinsics.width,
+            height = initialIntrinsics.height,
+            skew = skewFixed
+        )
+        fun curDist() = DistortionCoeffs(k1 = k1, k2 = k2, p1 = p1Fixed, p2 = p2Fixed, k3 = k3Fixed)
 
         val initialRms = computeRmsReprojectionError(views, curIntrinsics(), curDist(), poses)
         var currentCost = 0.5 * initialRms * initialRms * totalPoints
@@ -320,12 +349,14 @@ object CameraCalibration {
                     val y = pc.y * invZ
                     val r2 = x * x + y * y
                     val r4 = r2 * r2
-                    val rad = 1.0 + k1 * r2 + k2 * r4
-                    val dRadDr2 = k1 + 2.0 * k2 * r2
+                    val r6 = r4 * r2
+                    val rad = 1.0 + k1 * r2 + k2 * r4 + k3Fixed * r6
+                    val dRadDr2 = k1 + 2.0 * k2 * r2 + 3.0 * k3Fixed * r4
 
-                    val xd = x * rad
-                    val yd = y * rad
-                    val uHat = fx * xd + cx
+                    val xy = x * y
+                    val xd = x * rad + 2.0 * p1Fixed * xy + p2Fixed * (r2 + 2.0 * x * x)
+                    val yd = y * rad + p1Fixed * (r2 + 2.0 * y * y) + 2.0 * p2Fixed * xy
+                    val uHat = fx * xd + skewFixed * yd + cx
                     val vHat = fy * yd + cy
                     val rx = uHat - ptsU[j].x
                     val ry = vHat - ptsU[j].y
@@ -334,19 +365,21 @@ object CameraCalibration {
                     jK0[0] = xd; jK0[1] = 0.0; jK0[2] = 1.0; jK0[3] = 0.0
                     jK1[0] = 0.0; jK1[1] = yd; jK1[2] = 0.0; jK1[3] = 1.0
                     if (useDist) {
-                        jK0[4] = fx * x * r2; jK0[5] = fx * x * r4
+                        jK0[4] = (fx * x + skewFixed * y) * r2; jK0[5] = (fx * x + skewFixed * y) * r4
                         jK1[4] = fy * y * r2; jK1[5] = fy * y * r4
                     }
 
                     // Distortion Jacobian d(xd, yd) / d(x, y)
-                    val dd00 = rad + 2.0 * x * x * dRadDr2
-                    val dd01 = 2.0 * x * y * dRadDr2
-                    val dd11 = rad + 2.0 * y * y * dRadDr2
+                    val dd00 = rad + 2.0 * x * x * dRadDr2 + 2.0 * p1Fixed * y + 6.0 * p2Fixed * x
+                    val dd01 = 2.0 * xy * dRadDr2 + 2.0 * p1Fixed * x + 2.0 * p2Fixed * y
+                    val dd11 = rad + 2.0 * y * y * dRadDr2 + 6.0 * p1Fixed * y + 2.0 * p2Fixed * x
 
-                    // d(u, v) / d(X, Y, Z) = diag(fx, fy) * d(xd, yd)/d(x, y) * d(x, y)/d(X, Y, Z)
-                    val duX = fx * dd00 * invZ
-                    val duY = fx * dd01 * invZ
-                    val duZ = -fx * (dd00 * x + dd01 * y) * invZ
+                    // d(u, v) / d(X, Y, Z) = K_2x2 * d(xd, yd)/d(x, y) * d(x, y)/d(X, Y, Z)
+                    val duDx = fx * dd00 + skewFixed * dd01
+                    val duDy = fx * dd01 + skewFixed * dd11
+                    val duX = duDx * invZ
+                    val duY = duDy * invZ
+                    val duZ = -(duDx * x + duDy * y) * invZ
 
                     val dvX = fy * dd01 * invZ
                     val dvY = fy * dd11 * invZ
@@ -454,8 +487,8 @@ object CameraCalibration {
                 val candFy = fy + dk[1]
                 val candCx = cx + dk[2]
                 val candCy = cy + dk[3]
-                val candK1 = if (useDist) (k1 + dk[4]).coerceIn(-2.0, 2.0) else 0.0
-                val candK2 = if (useDist) (k2 + dk[5]).coerceIn(-2.0, 2.0) else 0.0
+                val candK1 = if (useDist) (k1 + dk[4]).coerceIn(-2.0, 2.0) else k1
+                val candK2 = if (useDist) (k2 + dk[5]).coerceIn(-2.0, 2.0) else k2
 
                 if (candFx <= 10.0 || candFy <= 10.0) {
                     mu *= 10.0
@@ -478,8 +511,16 @@ object CameraCalibration {
                     candPoses.add(SE3(newR, newT))
                 }
 
-                val candIntr = CameraIntrinsics(candFx, candFy, candCx, candCy, initialIntrinsics.width, initialIntrinsics.height)
-                val candDist = DistortionCoeffs(k1 = candK1, k2 = candK2)
+                val candIntr = CameraIntrinsics(
+                    fx = candFx,
+                    fy = candFy,
+                    cx = candCx,
+                    cy = candCy,
+                    width = initialIntrinsics.width,
+                    height = initialIntrinsics.height,
+                    skew = skewFixed
+                )
+                val candDist = DistortionCoeffs(k1 = candK1, k2 = candK2, p1 = p1Fixed, p2 = p2Fixed, k3 = k3Fixed)
                 val candRms = computeRmsReprojectionError(
                     views = views,
                     intrinsics = candIntr,
@@ -528,7 +569,7 @@ object CameraCalibration {
      * Because a camera rotating purely about its optical center satisfies
      *   H_i * omega* * H_i^T = omega*   (with det(H_i) = 1),
      * shifting to image center (cx, cy) = (W/2, H/2) and normalizing by L = max(W, H) turns the
-     * conjugate-rotation constraint into 6 linear equations per pair in the single unknown s = (f/L)^2.
+     * conjugate-rotation constraint into 6 Frobenius-weighted linear equations per pair in s = (f/L)^2.
      */
     fun solvePureRotationFocal(
         homographies: List<Mat3>,
@@ -569,14 +610,17 @@ object CameraCalibration {
             unitDetRawHs.add(hUnit)
             unitDetNormHs.add(hb)
 
-            // 6 linear equations a_k * s + b_k = 0 in s = (f / scale)^2 from hb * diag(s, s, 1) * hb^T = diag(s, s, 1)
-            val eqs = arrayOf(
+            // 6 linear equations a_k * s + b_k = 0 in s = (f / scale)^2 from hb * diag(s, s, 1) * hb^T = diag(s, s, 1).
+            // Weight the 3 symmetric off-diagonal entries by sqrt(2) (w = 2 in squared residual) to match exact Frobenius norm.
+            val diagEqs = arrayOf(
                 // (0,0)
                 (hb.m00 * hb.m00 + hb.m01 * hb.m01 - 1.0) to (hb.m02 * hb.m02),
                 // (1,1)
                 (hb.m10 * hb.m10 + hb.m11 * hb.m11 - 1.0) to (hb.m12 * hb.m12),
                 // (2,2)
-                (hb.m20 * hb.m20 + hb.m21 * hb.m21) to (hb.m22 * hb.m22 - 1.0),
+                (hb.m20 * hb.m20 + hb.m21 * hb.m21) to (hb.m22 * hb.m22 - 1.0)
+            )
+            val offDiagEqs = arrayOf(
                 // (0,1)
                 (hb.m00 * hb.m10 + hb.m01 * hb.m11) to (hb.m02 * hb.m12),
                 // (0,2)
@@ -584,9 +628,13 @@ object CameraCalibration {
                 // (1,2)
                 (hb.m10 * hb.m20 + hb.m11 * hb.m21) to (hb.m12 * hb.m22)
             )
-            for ((a, b) in eqs) {
+            for ((a, b) in diagEqs) {
                 num += -a * b
                 den += a * a
+            }
+            for ((a, b) in offDiagEqs) {
+                num += -2.0 * a * b
+                den += 2.0 * a * a
             }
         }
 

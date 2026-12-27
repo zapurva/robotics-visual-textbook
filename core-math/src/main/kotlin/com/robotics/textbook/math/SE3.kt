@@ -86,8 +86,14 @@ data class SE3(
             targetWorld: Vec3,
             worldUp: Vec3 = Vec3.UNIT_Z
         ): SE3 {
-            val zAxis = (targetWorld - cameraPosWorld).normalized()
-            val fallbackUp = if (kotlin.math.abs(zAxis dot worldUp) > 0.99) Vec3.UNIT_X else worldUp
+            val delta = targetWorld - cameraPosWorld
+            val zAxis = if (delta.normSq() > 1e-18) delta.normalized() else Vec3.UNIT_Z
+            val upNorm = if (worldUp.normSq() > 1e-18) worldUp.normalized() else Vec3.UNIT_Z
+            val fallbackUp = if (kotlin.math.abs(zAxis dot upNorm) > 0.99) {
+                if (kotlin.math.abs(zAxis dot Vec3.UNIT_X) > 0.99) Vec3.UNIT_Y else Vec3.UNIT_X
+            } else {
+                upNorm
+            }
             val xAxis = (zAxis cross fallbackUp).normalized()
             val yAxis = (zAxis cross xAxis).normalized() // points "down" in CV camera convention
             val rWc = SO3(Mat3.fromColumns(xAxis, yAxis, zAxis)).reorthogonalize()

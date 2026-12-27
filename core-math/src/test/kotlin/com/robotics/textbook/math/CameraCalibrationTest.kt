@@ -353,4 +353,145 @@ class CameraCalibrationTest {
         calib!!
         assertEquals(trueF, calib.focalLengthPx, trueF * 0.06) // within 6% from a single synthetic rotated frame!
     }
+
+    @Test
+    fun zhangTwoViewsZeroSkewAndNonZeroSkewPreservationWork() {
+        val board = CameraCalibration.generateCheckerboardPlane(cols = 6, rows = 4, squareSize = 1.0)
+        val twoPoses = listOf(
+            listOf(30.0, 14.0, 5.0, 0.0, 0.0, 9.0),
+            listOf(-24.0, -26.0, -12.0, 0.3, -0.2, 9.4)
+        )
+        val twoViews = twoPoses.map { p ->
+            CameraCalibration.buildSyntheticView(
+                board, trueK, DistortionCoeffs.ZERO, p[0], p[1], p[2], Vec3(p[3], p[4], p[5])
+            )!!.first
+        }
+        val res2 = CameraCalibration.solveZhangClosedForm(twoViews, trueK.width, trueK.height, zeroSkew = true)
+        assertNotNull("Zhang zeroSkew=true must support 2 non-coplanar views", res2)
+        assertEquals(trueK.fx, res2!!.intrinsics.fx, 1e-1)
+        assertEquals(trueK.fy, res2.intrinsics.fy, 1e-1)
+
+        // Non-zero skew K with zeroSkew=false must preserve skew in intrinsics, poses & RMS
+        val skewK = trueK.copy(skew = 22.0)
+        val fourPoses = listOf(
+            listOf(28.0, 12.0, 5.0, 0.0, 0.0, 9.0),
+            listOf(-26.0, 18.0, -8.0, 0.4, -0.3, 9.5),
+            listOf(14.0, -28.0, 15.0, -0.3, 0.4, 8.8),
+            listOf(-18.0, -22.0, -14.0, 0.2, 0.2, 10.2)
+        )
+        val skewViews = fourPoses.map { p ->
+            CameraCalibration.buildSyntheticView(
+                board, skewK, DistortionCoeffs.ZERO, p[0], p[1], p[2], Vec3(p[3], p[4], p[5])
+            )!!.first
+        }
+        val resSkew = CameraCalibration.solveZhangClosedForm(skewViews, skewK.width, skewK.height, zeroSkew = false)!!
+        assertEquals(22.0, resSkew.skew, 1e-1)
+        assertEquals(22.0, resSkew.intrinsics.skew, 1e-1)
+        assertTrue("Skew-preserved closed-form RMS must be near zero (got ${resSkew.rmsReprojectionPx})", resSkew.rmsReprojectionPx < 1e-2)
+    }
+
+    @Test
+    fun lmPreservesFixedHigherOrderDistortionAndMatchesFiniteDifferenceJacobians() {
+        val board = CameraCalibration.generateCheckerboardPlane(cols = 6, rows = 4, squareSize = 1.0)
+        val fullDist = DistortionCoeffs(k1 = -0.18, k2 = 0.05, p1 = 0.002, p2 = -0.0015, k3 = -0.01)
+        val posesCfg = listOf(
+            listOf(28.0, 12.0, 5.0, 0.0, 0.0, 8.8),
+            listOf(-26.0, 20.0, -10.0, 0.4, -0.3, 9.2),
+            listOf(16.0, -28.0, 14.0, -0.3, 0.4, 8.5),
+            listOf(-20.0, -22.0, -14.0, 0.2, 0.2, 9.4)
+        )
+        val viewsAndPoses = posesCfg.map { p ->
+            CameraCalibration.buildSyntheticView(board, trueK, fullDist, p[0], p[1], p[2], Vec3(p[3], p[4], p[5]))!!
+        }
+        val views = viewsAndPoses.map { it.first }
+        val initPoses = viewsAndPoses.map { it.second }
+        val perturbedK = trueK.copy(fx = trueK.fx + 12.0, fy = trueK.fy - 10.0, cx = trueK.cx + 5.0, cy = trueK.cy - 4.0)
+        val initDist = fullDist.copy(k1 = -0.10, k2 = 0.01)
+
+        val lm = CameraCalibration.refineLevenbergMarquardt(
+            views = views,
+            initialIntrinsics = perturbedK,
+            initialPoses = initPoses,
+            initialDistortion = initDist,
+            refineDistortion = true
+        )
+        assertEquals("LM must preserve p1", fullDist.p1, lm.distortion.p1, 1e-12)
+        assertEquals("LM must preserve p2", fullDist.p2, lm.distortion.p2, 1e-12)
+        assertEquals("LM must preserve k3", fullDist.k3, lm.distortion.k3, 1e-12)
+        assertTrue("LM RMS should converge near zero (got ${lm.finalRmsPx})", lm.finalRmsPx < 1e-3)
+
+        // Finite-difference verification of analytical jK (fx, fy, cx, cy, k1, k2) and jP (dPhi, dT)
+        val k = trueK.copy(skew = 6.0)
+        val pose = initPoses[0]
+        val pw = Vec3(1.5, -1.0, 0.0)
+        val q = pose.rotation * pw
+        val pc = q + pose.translation
+        val invZ = 1.0 / pc.z
+        val x = pc.x * invZ; val y = pc.y * invZ
+        val r2 = x * x + y * y; val r4 = r2 * r2; val r6 = r4 * r2
+        val rad = 1.0 + fullDist.k1 * r2 + fullDist.k2 * r4 + fullDist.k3 * r6
+        val dRadDr2 = fullDist.k1 + 2.0 * fullDist.k2 * r2 + 3.0 * fullDist.k3 * r4
+        val xy = x * y
+        val xd = x * rad + 2.0 * fullDist.p1 * xy + fullDist.p2 * (r2 + 2.0 * x * x)
+        val yd = y * rad + fullDist.p1 * (r2 + 2.0 * y * y) + 2.0 * fullDist.p2 * xy
+
+        val jK0 = doubleArrayOf(xd, 0.0, 1.0, 0.0, (k.fx * x + k.skew * y) * r2, (k.fx * x + k.skew * y) * r4)
+        val jK1 = doubleArrayOf(0.0, yd, 0.0, 1.0, k.fy * y * r2, k.fy * y * r4)
+        val eps = 1e-6
+        fun projK(idx: Int, delta: Double): Vec2 {
+            val kk = when (idx) {
+                0 -> k.copy(fx = k.fx + delta)
+                1 -> k.copy(fy = k.fy + delta)
+                2 -> k.copy(cx = k.cx + delta)
+                3 -> k.copy(cy = k.cy + delta)
+                else -> k
+            }
+            val dd = when (idx) {
+                4 -> fullDist.copy(k1 = fullDist.k1 + delta)
+                5 -> fullDist.copy(k2 = fullDist.k2 + delta)
+                else -> fullDist
+            }
+            return kk.projectWorld(pw, pose, dd)!!
+        }
+        for (idx in 0 until 6) {
+            val fd = (projK(idx, eps) - projK(idx, -eps)) / (2.0 * eps)
+            assertEquals("jK0[$idx] mismatch", fd.x, jK0[idx], 1e-4)
+            assertEquals("jK1[$idx] mismatch", fd.y, jK1[idx], 1e-4)
+        }
+
+        val dd00 = rad + 2.0 * x * x * dRadDr2 + 2.0 * fullDist.p1 * y + 6.0 * fullDist.p2 * x
+        val dd01 = 2.0 * xy * dRadDr2 + 2.0 * fullDist.p1 * x + 2.0 * fullDist.p2 * y
+        val dd11 = rad + 2.0 * y * y * dRadDr2 + 6.0 * fullDist.p1 * y + 2.0 * fullDist.p2 * x
+        val duDx = k.fx * dd00 + k.skew * dd01; val duDy = k.fx * dd01 + k.skew * dd11
+        val duX = duDx * invZ; val duY = duDy * invZ; val duZ = -(duDx * x + duDy * y) * invZ
+        val dvX = k.fy * dd01 * invZ; val dvY = k.fy * dd11 * invZ; val dvZ = -k.fy * (dd01 * x + dd11 * y) * invZ
+        val jP0 = doubleArrayOf(-duY * q.z + duZ * q.y, duX * q.z - duZ * q.x, -duX * q.y + duY * q.x, duX, duY, duZ)
+        val jP1 = doubleArrayOf(-dvY * q.z + dvZ * q.y, dvX * q.z - dvZ * q.x, -dvX * q.y + dvY * q.x, dvX, dvY, dvZ)
+        fun projP(idx: Int, delta: Double): Vec2 {
+            val dPhi = Vec3(if (idx == 0) delta else 0.0, if (idx == 1) delta else 0.0, if (idx == 2) delta else 0.0)
+            val dT = Vec3(if (idx == 3) delta else 0.0, if (idx == 4) delta else 0.0, if (idx == 5) delta else 0.0)
+            val p2 = SE3(SO3.exp(dPhi) * pose.rotation, pose.translation + dT)
+            return k.projectWorld(pw, p2, fullDist)!!
+        }
+        for (idx in 0 until 6) {
+            val fd = (projP(idx, eps) - projP(idx, -eps)) / (2.0 * eps)
+            assertEquals("jP0[$idx] mismatch", fd.x, jP0[idx], 1e-4)
+            assertEquals("jP1[$idx] mismatch", fd.y, jP1[idx], 1e-4)
+        }
+    }
+
+    @Test
+    fun pureRollSelfCalibrationReturnsNullDueToDegeneracy() {
+        val kCentered = CameraIntrinsics(fx = 720.0, fy = 720.0, cx = 300.0, cy = 400.0, width = 600, height = 800)
+        val kMat = kCentered.kMatrix()
+        val kInv = kCentered.kInverse()
+        // Pure Z-axis roll commutes with diag(s, s, 1), providing zero constraint on focal length f
+        val rollHs = listOf(0.2, -0.35, 0.5).map { roll ->
+            kMat * SO3.exp(Vec3(0.0, 0.0, roll)).matrix * kInv
+        }
+        org.junit.Assert.assertNull(
+            "Pure-roll homographies must return null due to unobservable focal length",
+            CameraCalibration.solvePureRotationFocal(rollHs, 600, 800)
+        )
+    }
 }

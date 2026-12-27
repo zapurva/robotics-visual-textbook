@@ -39,22 +39,30 @@ object HomographySolver {
         val l1 = Vec3(p1.x, p1.y, 1.0) cross Vec3(p2.x, p2.y, 1.0)
         val l2 = Vec3(p3.x, p3.y, 1.0) cross Vec3(p4.x, p4.y, 1.0)
         val v = l1 cross l2
-        if (abs(v.z) < 1e-9) return null
+        val n = v.norm()
+        if (n < 1e-15 || abs(v.z) < 1e-9 * n) return null
         return Vec2(v.x / v.z, v.y / v.z)
     }
 
     /**
-     * 1D Projective Cross-Ratio of 4 collinear points (A, B, C, D):
-     *   CR(A, B; C, D) = (|AC| * |BD|) / (|AD| * |BC|)
-     * Strictly invariant under every planar homography H in PGL(3).
+     * Signed 1D Projective Cross-Ratio of 4 collinear points (A, B, C, D) along (B - A):
+     *   CR(A, B; C, D) = ((t_C - t_A) * (t_D - t_B)) / ((t_D - t_A) * (t_C - t_B))
+     * Strictly invariant under every planar homography H in PGL(3), yielding -1 for
+     * harmonic conjugates.
      */
     fun crossRatio(a: Vec2, b: Vec2, c: Vec2, d: Vec2): Double {
-        val ac = (c - a).norm()
-        val bd = (d - b).norm()
-        val ad = (d - a).norm()
-        val bc = (c - b).norm()
-        val denom = ad * bc
-        return if (denom > 1e-12) (ac * bd) / denom else Double.NaN
+        val dir = b - a
+        val dirNorm = dir.norm()
+        if (dirNorm < 1e-12) return Double.NaN
+        val ux = dir.x / dirNorm
+        val uy = dir.y / dirNorm
+        val ta = 0.0
+        val tb = dirNorm
+        val tc = (c.x - a.x) * ux + (c.y - a.y) * uy
+        val td = (d.x - a.x) * ux + (d.y - a.y) * uy
+        val num = (tc - ta) * (td - tb)
+        val denom = (td - ta) * (tc - tb)
+        return if (abs(denom) > 1e-12) num / denom else Double.NaN
     }
 
     /**
@@ -193,9 +201,13 @@ object HomographySolver {
      *   H ~ K * [r1, r2, t]  =>  K^-1 * H = lambda * [r1, r2, t],   r3 = r1 x r2.
      *
      * Projects [r1, r2, r3] onto the nearest proper rotation in SO(3) via Markley's SVD projection
-     * and guarantees positive depth t_z > 0 (plane in front of camera).
+     * and guarantees positive depth at [targetCentroid] (default plane origin).
      */
-    fun decomposePlanarPose(hPlaneToImage: Mat3, k: CameraIntrinsics): SE3? {
+    fun decomposePlanarPose(
+        hPlaneToImage: Mat3,
+        k: CameraIntrinsics,
+        targetCentroid: Vec2 = Vec2.ZERO
+    ): SE3? {
         val m = k.kInverse() * hPlaneToImage
         val c0 = m.col0()
         val c1 = m.col1()
@@ -206,8 +218,9 @@ object HomographySolver {
         if (n0 < 1e-9 || n1 < 1e-9) return null
 
         var lambda = 0.5 * (n0 + n1)
-        // Enforce cheirality: plane origin must lie in front of the camera (t_z > 0)
-        if (c2.z / lambda < 0.0) {
+        // Enforce cheirality: target centroid on the plane must lie in front of the camera (Z_C > 0)
+        val centroidDepthScaled = c0.z * targetCentroid.x + c1.z * targetCentroid.y + c2.z
+        if (centroidDepthScaled / lambda < 0.0) {
             lambda = -lambda
         }
 

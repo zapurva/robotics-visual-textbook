@@ -108,7 +108,8 @@ object ImageFeatures {
     ): List<Vec2> {
         val w = img.width
         val h = img.height
-        if (w < 2 * borderMargin + 5 || h < 2 * borderMargin + 5) return emptyList()
+        val margin = borderMargin.coerceAtLeast(2)
+        if (w < 2 * margin + 5 || h < 2 * margin + 5) return emptyList()
 
         val ix = FloatArray(w * h)
         val iy = FloatArray(w * h)
@@ -123,9 +124,9 @@ object ImageFeatures {
 
         val score = FloatArray(w * h)
         var maxScore = 0f
-        for (y in borderMargin until h - borderMargin) {
+        for (y in margin until h - margin) {
             val row = y * w
-            for (x in borderMargin until w - borderMargin) {
+            for (x in margin until w - margin) {
                 var sxx = 0f
                 var syy = 0f
                 var sxy = 0f
@@ -156,9 +157,9 @@ object ImageFeatures {
         // 3x3 local maximum suppression
         data class Candidate(val x: Double, val y: Double, val s: Float)
         val candidates = ArrayList<Candidate>(512)
-        for (y in borderMargin until h - borderMargin) {
+        for (y in margin until h - margin) {
             val row = y * w
-            for (x in borderMargin until w - borderMargin) {
+            for (x in margin until w - margin) {
                 val s = score[row + x]
                 if (s < thresh) continue
                 var isMax = true
@@ -215,7 +216,9 @@ object ImageFeatures {
 
     /**
      * Matches keypoints between two frames using Zero-Mean Normalized Cross-Correlation (ZNCC)
-     * over (2*patchRadius+1)^2 patches, enforcing Lowe's ratio test AND mutual cross-check.
+     * over (2*patchRadius+1)^2 patches, enforcing an additive similarity margin
+     * (`bestScore - secondScore >= ratioMargin`, the correlation-space analogue of Lowe's ratio test)
+     * AND mutual cross-check.
      */
     fun matchFeaturesZncc(
         imgA: GrayImage,
@@ -491,6 +494,7 @@ object ImageFeatures {
             }
 
             // Stage 2: Iterative Förstner / OpenCV cornerSubPix gradient-orthogonality refinement
+            // Accumulated in local offsets (dx, dy) relative to (qx, qy) to avoid cancellation on 4K coordinates.
             var qx = bestX
             var qy = bestY
             val subSigmaSq = (subPixRadius * 0.7) * (subPixRadius * 0.7)
@@ -514,17 +518,19 @@ object ImageFeatures {
                         a00 += gxx
                         a01 += gxy
                         a11 += gyy
-                        b0 += gxx * px + gxy * py
-                        b1 += gxy * px + gyy * py
+                        b0 += gxx * dx + gxy * dy
+                        b1 += gxy * dx + gyy * dy
                     }
                 }
                 val det = a00 * a11 - a01 * a01
                 if (det < 1e-10) break
-                val nx = (a11 * b0 - a01 * b1) / det
-                val ny = (-a01 * b0 + a00 * b1) / det
+                val stepX = (a11 * b0 - a01 * b1) / det
+                val stepY = (-a01 * b0 + a00 * b1) / det
+                val nx = qx + stepX
+                val ny = qy + stepY
                 // Guard against runaway jump
                 if (hypot(nx - bestX, ny - bestY) > subPixRadius + 1.5) break
-                val step = hypot(nx - qx, ny - qy)
+                val step = hypot(stepX, stepY)
                 qx = nx
                 qy = ny
                 if (step < 1e-3) break

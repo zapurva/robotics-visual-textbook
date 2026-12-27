@@ -84,4 +84,85 @@ class ProjectiveGeometryTest {
             }
         }
     }
+
+    @Test
+    fun se3ExpLogRoundTripAtThetaPi() {
+        val axes = listOf(
+            Vec3(kotlin.math.PI, 0.0, 0.0),
+            Vec3(0.0, kotlin.math.PI, 0.0),
+            Vec3(0.0, 0.0, kotlin.math.PI),
+            Vec3(1.0, -2.0, 1.5).normalized() * kotlin.math.PI
+        )
+        for (phi in axes) {
+            val xi = Twist6(Vec3(0.4, -0.7, 1.1), phi)
+            val t = SE3.exp(xi)
+            val logXi = t.log()
+            val reconstructed = SE3.exp(logXi)
+            assertEquals("Rotation mismatch at theta=pi for $phi", 0.0, (reconstructed.rotation.matrix - t.rotation.matrix).frobeniusNormSq(), 1e-10)
+            assertEquals("Translation mismatch at theta=pi for $phi", 0.0, (reconstructed.translation - t.translation).norm(), 1e-9)
+        }
+    }
+
+    @Test
+    fun lookAtCameraToWorldHandlesGeneralZenithUnnormalizedUpAndCoincidentTarget() {
+        val cases = listOf(
+            Triple(Vec3(1.0, -2.0, 1.5), Vec3(0.0, 0.0, 0.0), Vec3(0.0, 0.0, 5.0)),       // unnormalized worldUp
+            Triple(Vec3(0.0, 0.0, 3.0), Vec3(0.0, 0.0, 0.0), Vec3.UNIT_Z),                // zenith / nadir fallback
+            Triple(Vec3(2.0, 1.0, -1.0), Vec3(2.0, 1.0, -1.0), Vec3.UNIT_Z)               // coincident target
+        )
+        for ((pos, target, up) in cases) {
+            val tWc = SE3.lookAtCameraToWorld(pos, target, up)
+            val r = tWc.rotation.matrix
+            assertEquals("det(R) must be +1", 1.0, r.det(), 1e-10)
+            assertEquals("R^T R must be I", 0.0, (r.transpose() * r - Mat3.IDENTITY).frobeniusNormSq(), 1e-10)
+            assertEquals("Translation must equal cameraPosWorld", 0.0, (tWc.translation - pos).norm(), 1e-12)
+            val delta = target - pos
+            if (delta.normSq() > 1e-12) {
+                // Camera +Z_C (column 2 of R_WC) points directly at target
+                assertEquals(1.0, r.col2() dot delta.normalized(), 1e-10)
+            }
+        }
+    }
+
+    @Test
+    fun projectDistortedFrustumCornersAndSkewIntrinsicsAreConsistent() {
+        val k = CameraIntrinsics(fx = 620.0, fy = 610.0, cx = 320.0, cy = 240.0, width = 640, height = 480, skew = 14.5)
+        assertEquals(0.0, (k.kMatrix() * k.kInverse() - Mat3.IDENTITY).frobeniusNormSq(), 1e-12)
+
+        val dist = DistortionCoeffs(k1 = -0.18, k2 = 0.05, p1 = 0.002, p2 = -0.001, k3 = -0.008)
+        val pCam = Vec3(0.35, -0.22, 1.8)
+        val px = k.projectDistorted(pCam, dist)
+        assertNotNull(px)
+        val ray = k.unprojectToUnitRay(px!!, dist)
+        assertEquals(0.0, (ray - pCam.normalized()).norm(), 1e-9)
+        assertNull(k.projectDistorted(Vec3(0.1, 0.1, -0.5), dist))
+
+        // Frustum corners at depth 2.5 m must project to the 4 image corners
+        val tWc = SE3.lookAtCameraToWorld(Vec3(1.2, -0.8, 1.4), Vec3(0.0, 0.0, 0.0))
+        val tCw = tWc.inverse()
+        val cornersWorld = k.frustumCornersWorld(tWc, depth = 2.5)
+        val expectedPx = listOf(Vec2(0.0, 0.0), Vec2(640.0, 0.0), Vec2(640.0, 480.0), Vec2(0.0, 480.0))
+        for (i in 0 until 4) {
+            val pInCam = tCw * cornersWorld[i]
+            assertEquals(2.5, pInCam.z, 1e-10)
+            val reProj = k.projectIdeal(pInCam)!!
+            assertEquals(0.0, (reProj - expectedPx[i]).norm(), 1e-8)
+        }
+    }
+
+    @Test
+    fun dampedUndistortRemainsStableNearStrongBarrelFold() {
+        // Strong barrel distortion where radial mapping folds around r ~ 0.72
+        val strongBarrel = DistortionCoeffs(k1 = -0.65, k2 = 0.02)
+        // Inside monotonic region: exact inversion
+        val inside = Vec2(0.45, -0.35)
+        val dInside = strongBarrel.distortNormalized(inside.x, inside.y)
+        val recInside = strongBarrel.undistortNormalized(dInside.x, dInside.y)
+        assertEquals(0.0, (recInside - inside).norm(), 1e-8)
+
+        // Beyond the radial fold: must stay finite and bounded without exploding
+        val beyond = strongBarrel.undistortNormalized(0.95, 0.95)
+        org.junit.Assert.assertTrue("Undistorted coords must stay finite", beyond.x.isFinite() && beyond.y.isFinite())
+        org.junit.Assert.assertTrue("Damped undistort must not diverge (norm=${beyond.norm()})", beyond.norm() < 10.0)
+    }
 }
