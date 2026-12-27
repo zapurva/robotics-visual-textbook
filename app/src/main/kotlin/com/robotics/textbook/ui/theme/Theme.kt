@@ -22,6 +22,7 @@ object LabColors {
     val Gyro = Color(0xFF22D3EE)  // Cyan
     val Mag = Color(0xFFC084FC)   // Purple
     val Danger = Color(0xFFEF4444)
+    val DangerText = Color(0xFFF87171) // WCAG AA (>4.5:1) on Surface & tinted Danger banners
     val Success = Color(0xFF10B981)
 }
 

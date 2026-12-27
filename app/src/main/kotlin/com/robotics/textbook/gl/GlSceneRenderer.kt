@@ -81,7 +81,7 @@ class GlSceneRenderer(
     var sceneState: SceneState = SceneState()
 
     @Volatile
-    var pointSizePx: Float = 14f
+    var pointSizePx: Float = 0f
 
     private var aspectRatio: Float = 1f
     private var lineProgram: Int = 0
@@ -185,7 +185,8 @@ class GlSceneRenderer(
 
         GLES30.glUseProgram(lineProgram)
         GLES30.glUniform1i(uIsPointLoc, 0)
-        GLES30.glUniform1f(uPointSizeLoc, pointSizePx.coerceIn(minPointSize, maxPointSize))
+        val effectivePointSize = if (pointSizePx > 0f) pointSizePx else 14f
+        GLES30.glUniform1f(uPointSizeLoc, effectivePointSize.coerceIn(minPointSize, maxPointSize))
 
         // 1. Opaque back-face-culled phone slabs first (depth writes ON -> clean self-occlusion, zero punch-out)
         GLES30.glEnable(GLES30.GL_CULL_FACE)

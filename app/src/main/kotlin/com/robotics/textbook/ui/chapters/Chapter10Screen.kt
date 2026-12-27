@@ -1,27 +1,24 @@
 package com.robotics.textbook.ui.chapters
 
-import android.Manifest
-import android.content.pm.PackageManager
 import android.graphics.SurfaceTexture
 import android.os.SystemClock
 import android.view.TextureView
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -41,7 +38,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,16 +48,22 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.robotics.textbook.camera.Camera2Controller
+import com.robotics.textbook.camera.CameraPermissionPromptCard
+import com.robotics.textbook.camera.CameraPermissionState
+import com.robotics.textbook.camera.rememberCameraPermissionState
 import com.robotics.textbook.gl.GlSceneRenderer
 import com.robotics.textbook.gl.ScenePointCloud
 import com.robotics.textbook.gl.SceneState
@@ -88,8 +91,8 @@ import com.robotics.textbook.ui.components.LatexFormulaCard
 import com.robotics.textbook.ui.components.ViewportOverlayContainer
 import com.robotics.textbook.ui.theme.LabColors
 import com.robotics.textbook.ui.theme.LabIcons
+import com.robotics.textbook.ui.theme.fmt
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -127,53 +130,29 @@ private data class VioSimSolved(
     val jacobianPosErrMm: Double
 )
 
-private data class LiveVioCaptureResult(
-    val inliers02: Int,
-    val sharedPnPCount: Int,
-    val usedPnPForKf1: Boolean,
-    val pnpRmsPx: Double,
-    val visRotDeg: Double,
-    val imuRotDeg: Double,
-    val handEyeConsistencyDeg: Double,
-    val pre01: ImuPreintegration,
-    val pre12: ImuPreintegration,
-    val scaleResult: VioScaleInitResult?,
-    val baselineMeters: Double,
-    val medianDepthMeters: Double,
-    val metricCloudWorld: List<Vec3>,
-    val cameraPosesWorld: List<SE3>
-)
-
 @Composable
 fun Chapter10Screen(onBack: () -> Unit) {
     val context = LocalContext.current
-    var activeTab by remember { mutableStateOf(Chapter10Tab.READ) }
-    var sandboxMode by remember { mutableStateOf(Sandbox10Mode.PNP_SE3) }
+    val labVm: Chapter10LabViewModel = viewModel()
+    var activeTab by rememberSaveable { mutableStateOf(Chapter10Tab.READ) }
+    var sandboxMode by rememberSaveable { mutableStateOf(Sandbox10Mode.PNP_SE3) }
 
     val sandboxRenderer = remember { GlSceneRenderer().apply { pointSizePx = 16f } }
     val liveRenderer = remember { GlSceneRenderer().apply { pointSizePx = 16f } }
 
     // Sandbox PnP controls
-    var outlierPct by remember { mutableFloatStateOf(25f) }
-    var pnpNoisePx by remember { mutableFloatStateOf(0.4f) }
-    var initPerturbDeg by remember { mutableFloatStateOf(20f) }
-    var huberDelta by remember { mutableFloatStateOf(2.5f) }
+    var outlierPct by rememberSaveable { mutableFloatStateOf(25f) }
+    var pnpNoisePx by rememberSaveable { mutableFloatStateOf(0.4f) }
+    var initPerturbDeg by rememberSaveable { mutableFloatStateOf(20f) }
+    var huberDelta by rememberSaveable { mutableFloatStateOf(2.5f) }
 
     // Sandbox VIO controls
-    var trueScaleM by remember { mutableFloatStateOf(1.50f) }
-    var accelExcitation by remember { mutableFloatStateOf(2.4f) }
-    var biasShiftMps2 by remember { mutableFloatStateOf(0.10f) }
+    var trueScaleM by rememberSaveable { mutableFloatStateOf(1.50f) }
+    var accelExcitation by rememberSaveable { mutableFloatStateOf(2.4f) }
+    var biasShiftMps2 by rememberSaveable { mutableFloatStateOf(0.10f) }
 
     val cameraController = remember { Camera2Controller(context) }
-    var hasCameraPerm by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
-                PackageManager.PERMISSION_GRANTED
-        )
-    }
-    val permissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted -> hasCameraPerm = granted }
+    val cameraPermState = rememberCameraPermissionState()
 
     val subtitle = when (activeTab) {
         Chapter10Tab.READ -> "Capstone • SE(3) PnP, Forster Preintegration & Metric Scale"
@@ -229,10 +208,10 @@ fun Chapter10Screen(onBack: () -> Unit) {
             )
 
             Chapter10Tab.LIVE_VIO -> LiveCameraImuVioLab(
+                vm = labVm,
                 renderer = liveRenderer,
                 controller = cameraController,
-                hasPermission = hasCameraPerm,
-                onRequestPermission = { permissionLauncher.launch(Manifest.permission.CAMERA) }
+                permissionState = cameraPermState
             )
 
             Chapter10Tab.READ -> Unit
@@ -373,9 +352,10 @@ private fun VioAndPnPSandbox(
                 Box(
                     modifier = Modifier
                         .weight(1f)
+                        .defaultMinSize(minHeight = 44.dp)
                         .clip(RoundedCornerShape(7.dp))
                         .background(if (sel) LabColors.Accent else Color.Transparent)
-                        .clickable { onModeChange(m) }
+                        .selectable(selected = sel, role = Role.Tab, onClick = { onModeChange(m) })
                         .padding(vertical = 8.dp),
                     contentAlignment = Alignment.Center
                 ) {
@@ -398,11 +378,11 @@ private fun VioAndPnPSandbox(
                 if (mode == Sandbox10Mode.PNP_SE3) {
                     Text("□ Truth", color = LabColors.Accent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     Text("□ Huber", color = LabColors.Success, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                    Text("□ L2", color = LabColors.Danger, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Text("□ L2", color = LabColors.DangerText, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 } else {
                     Text("─ True Path", color = LabColors.Accent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     Text("─ VIO Metric", color = LabColors.Success, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                    Text("↓ g_W", color = LabColors.Danger, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Text("↓ g (world)", color = LabColors.DangerText, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -431,8 +411,8 @@ private fun VioAndPnPSandbox(
                 ) {
                     Text("SE(3) PnP Accuracy: Ordinary L2 vs. Huber Robust IRLS", color = LabColors.Accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     Row10Table("Solver", "Rot Err", "Trans Err", "Inliers", isHeader = true)
-                    Row10Table("L2 Gauss–Newton", "${"%.2f".format(ps.l2RotErrDeg)}°", "${"%.3f".format(ps.l2TransErrM)} m", "${ps.l2.inlierCount}/${ps.landmarks.size}", color = LabColors.Danger)
-                    Row10Table("Huber SE(3) LM", "${"%.2f".format(ps.huberRotErrDeg)}°", "${"%.3f".format(ps.huberTransErrM)} m", "${ps.huber.inlierCount}/${ps.landmarks.size}", color = LabColors.Success)
+                    Row10Table("L2 Gauss–Newton", "${fmt("%.2f", ps.l2RotErrDeg)}°", "${fmt("%.3f", ps.l2TransErrM)} m", "${ps.l2.inlierCount}/${ps.landmarks.size}", color = LabColors.DangerText)
+                    Row10Table("Huber SE(3) LM", "${fmt("%.2f", ps.huberRotErrDeg)}°", "${fmt("%.3f", ps.huberTransErrM)} m", "${ps.huber.inlierCount}/${ps.landmarks.size}", color = LabColors.Success)
 
                     if (ps.huber.costHistory.size >= 2) {
                         PnpSparkline(ps.huber.costHistory)
@@ -448,10 +428,10 @@ private fun VioAndPnPSandbox(
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                LabeledSlider10("Gross Outlier Fraction", "${"%.0f".format(outlierPct)}%", outlierPct, 0f..35f, LabColors.Danger, onOutlierChange)
-                LabeledSlider10("Inlier Pixel Noise σ", "${"%.2f".format(pnpNoisePx)} px", pnpNoisePx, 0f..1.5f, LabColors.Gyro, onPnpNoiseChange)
-                LabeledSlider10("Initial Pose Error", "${"%.0f".format(initPerturbDeg)}°", initPerturbDeg, 5f..35f, LabColors.Accel, onPerturbChange)
-                LabeledSlider10("Huber Threshold δ", "${"%.1f".format(huberDelta)} px", huberDelta, 1.0f..8.0f, LabColors.Success, onHuberDeltaChange)
+                LabeledSlider10("Gross Outlier Fraction", "${fmt("%.0f", outlierPct)}%", outlierPct, 0f..35f, LabColors.DangerText, onOutlierChange)
+                LabeledSlider10("Inlier Pixel Noise σ", "${fmt("%.2f", pnpNoisePx)} px", pnpNoisePx, 0f..1.5f, LabColors.Gyro, onPnpNoiseChange)
+                LabeledSlider10("Initial Pose Error", "${fmt("%.0f", initPerturbDeg)}°", initPerturbDeg, 5f..35f, LabColors.Accel, onPerturbChange)
+                LabeledSlider10("Huber Threshold δ", "${fmt("%.1f", huberDelta)} px", huberDelta, 1.0f..8.0f, LabColors.Success, onHuberDeltaChange)
             }
         } else {
             LatexFormulaCard(
@@ -470,31 +450,32 @@ private fun VioAndPnPSandbox(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     val obs = res?.isScaleObservable == true
-                    val bannerCol = if (obs) LabColors.Success else LabColors.Danger
+                    val bannerTextCol = if (obs) LabColors.Success else LabColors.DangerText
+                    val bannerBgCol = if (obs) LabColors.Success else LabColors.Danger
                     Text(
                         text = if (obs) {
-                            "SCALE OBSERVABLE! κ(A) = ${"%.1f".format(res!!.conditionNumber)} • Metric scale & g_W locked!"
+                            "SCALE OBSERVABLE! κ(A) = ${fmt("%.1f", res!!.conditionNumber)} • Metric scale & gravity locked!"
                         } else {
-                            "UNOBSERVABLE SCALE (Constant Velocity!): κ(A) = ${"%.1e".format(res?.conditionNumber ?: 1e9)} — excite acceleration!"
+                            "UNOBSERVABLE SCALE (Constant Velocity!): κ(A) = ${fmt("%.1e", res?.conditionNumber ?: 1e9)} — excite acceleration!"
                         },
-                        color = bannerCol,
+                        color = bannerTextCol,
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.Bold,
-                        modifier = Modifier.fillMaxWidth().background(bannerCol.copy(alpha = 0.12f), RoundedCornerShape(8.dp)).padding(8.dp)
+                        modifier = Modifier.fillMaxWidth().background(bannerBgCol.copy(alpha = 0.12f), RoundedCornerShape(8.dp)).padding(8.dp)
                     )
 
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        StatCell10("True Scale s*", "${"%.2f".format(vs.sim.trueScaleMeters)} m", LabColors.Accent)
+                        StatCell10("True Scale s*", "${fmt("%.2f", vs.sim.trueScaleMeters)} m", LabColors.Accent)
                         StatCell10(
                             "Est Scale s",
-                            if (res != null && res.metricScale.isFinite() && res.metricScale in 0.01..20.0) "${"%.2f".format(res.metricScale)} m" else "N/A",
-                            if (obs) LabColors.Success else LabColors.Danger
+                            if (res != null && res.metricScale.isFinite() && res.metricScale in 0.01..20.0) "${fmt("%.2f", res.metricScale)} m" else "N/A",
+                            if (obs) LabColors.Success else LabColors.DangerText
                         )
-                        StatCell10("‖g_W‖", "${"%.2f".format(res?.gravityNorm ?: 0.0)} m/s²", LabColors.Accel)
+                        StatCell10("‖g‖", "${fmt("%.2f", res?.gravityNorm ?: 0.0)} m/s²", LabColors.Accel)
                     }
 
                     Text(
-                        text = "Forster O(1) Bias Jacobian error (δbₐ=${"%.2f".format(biasShiftMps2)} m/s²): ${"%.2f".format(vs.jacobianPosErrMm)} mm vs full re-integration",
+                        text = "Forster O(1) Bias Jacobian error (δbₐ=${fmt("%.2f", biasShiftMps2)} m/s²): ${fmt("%.2f", vs.jacobianPosErrMm)} mm vs full re-integration",
                         color = LabColors.Gyro,
                         fontSize = 10.5.sp,
                         fontFamily = FontFamily.Monospace
@@ -516,7 +497,7 @@ private fun VioAndPnPSandbox(
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(10.dp)
                     ) {
-                        Text("Constant Velocity!", fontSize = 11.5.sp, color = LabColors.Danger)
+                        Text("Constant Velocity!", fontSize = 11.5.sp, color = LabColors.DangerText)
                     }
                     OutlinedButton(
                         onClick = { onAccelExcitationChange(2.6f) },
@@ -526,9 +507,9 @@ private fun VioAndPnPSandbox(
                         Text("Excited 3D Arc", fontSize = 11.5.sp, color = LabColors.Success)
                     }
                 }
-                LabeledSlider10("True Metric Scale s*", "${"%.2f".format(trueScaleM)} m", trueScaleM, 0.3f..3.0f, LabColors.Accent, onTrueScaleChange)
-                LabeledSlider10("Trajectory Acceleration", "${"%.2f".format(accelExcitation)} m/s²", accelExcitation, 0.0f..3.5f, LabColors.Success, onAccelExcitationChange)
-                LabeledSlider10("Forster Bias Test δbₐ", "${"%.2f".format(biasShiftMps2)} m/s²", biasShiftMps2, 0.0f..0.4f, LabColors.Gyro, onBiasShiftChange)
+                LabeledSlider10("True Metric Scale s*", "${fmt("%.2f", trueScaleM)} m", trueScaleM, 0.3f..3.0f, LabColors.Accent, onTrueScaleChange)
+                LabeledSlider10("Trajectory Acceleration", "${fmt("%.2f", accelExcitation)} m/s²", accelExcitation, 0.0f..3.5f, LabColors.Success, onAccelExcitationChange)
+                LabeledSlider10("Forster Bias Test δbₐ", "${fmt("%.2f", biasShiftMps2)} m/s²", biasShiftMps2, 0.0f..0.4f, LabColors.Gyro, onBiasShiftChange)
             }
         }
         Spacer(modifier = Modifier.height(14.dp))
@@ -605,7 +586,7 @@ private fun PnpSparkline(history: List<Double>) {
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Text(
-            "Huber SE(3) LM RMS: ${"%.1f".format(history.first())} px → ${"%.1f".format(history.last())} px (${history.size - 1} steps)",
+            "Huber SE(3) Objective: ${fmt("%.1f", history.first())} → ${fmt("%.1f", history.last())} (${history.size - 1} steps)",
             color = LabColors.Success, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace
         )
         Canvas(modifier = Modifier.fillMaxWidth().height(38.dp)) {
@@ -687,9 +668,9 @@ private fun LiveImuTelemetryStrip(
             .padding(horizontal = 12.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        StatCell10("IMU Rate", "${"%.0f".format(imuSnap.gyroHz)} Hz", LabColors.Gyro)
-        StatCell10("‖f‖", "${"%.2f".format(imuSnap.accel.norm())} m/s²", LabColors.Accel)
-        StatCell10("‖ω‖", "${"%.2f".format(imuSnap.gyro.norm())} r/s", LabColors.Accent)
+        StatCell10("IMU Rate", "${fmt("%.0f", imuSnap.gyroHz)} Hz", LabColors.Gyro)
+        StatCell10("‖f‖", "${fmt("%.2f", imuSnap.accel.norm())} m/s²", LabColors.Accel)
+        StatCell10("‖ω‖", "${fmt("%.2f", imuSnap.gyro.norm())} r/s", LabColors.Accent)
         StatCell10(
             label = "Clock Sync",
             value = if (timestampSyncedToImu) "BOOTTIME ✓" else "UNSYNCED",
@@ -700,14 +681,14 @@ private fun LiveImuTelemetryStrip(
 
 @Composable
 private fun LiveCameraImuVioLab(
+    vm: Chapter10LabViewModel,
     renderer: GlSceneRenderer,
     controller: Camera2Controller,
-    hasPermission: Boolean,
-    onRequestPermission: () -> Unit
+    permissionState: CameraPermissionState
 ) {
+    val hasPermission = permissionState.hasPermission
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val scope = rememberCoroutineScope()
 
     LaunchedEffect(controller) {
         controller.ensureProfileLoaded()
@@ -759,10 +740,9 @@ private fun LiveCameraImuVioLab(
     val hasRequiredImu = imuHub.hasGyro && imuHub.hasAccel
 
     var isCapturing by remember { mutableStateOf(false) }
-    var activeCaptureJob by remember { mutableStateOf<Job?>(null) }
     var captureProgress by remember { mutableFloatStateOf(0f) }
-    var statusText by remember { mutableStateOf("Hold steady aimed at a textured 3D desk/room, tap Start, then sidestep 25–40 cm sideways over 1.6 s.") }
-    var liveResult by remember { mutableStateOf<LiveVioCaptureResult?>(null) }
+    var statusText by vm.statusTextState
+    var liveResult by vm.liveResultState
 
     val shouldStreamCamera = hasPermission && liveResult == null
     DisposableEffect(lifecycleOwner, shouldStreamCamera) {
@@ -782,8 +762,8 @@ private fun LiveCameraImuVioLab(
                     }
                 }
                 Lifecycle.Event.ON_PAUSE -> {
-                    activeCaptureJob?.cancel()
-                    activeCaptureJob = null
+                    vm.activeCaptureJob?.cancel()
+                    vm.activeCaptureJob = null
                     isCapturing = false
                     imuHub.stop()
                     controller.stop()
@@ -794,8 +774,8 @@ private fun LiveCameraImuVioLab(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            activeCaptureJob?.cancel()
-            activeCaptureJob = null
+            vm.activeCaptureJob?.cancel()
+            vm.activeCaptureJob = null
             isCapturing = false
             imuHub.stop()
             controller.stop()
@@ -840,28 +820,10 @@ private fun LiveCameraImuVioLab(
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(LabColors.Surface, RoundedCornerShape(16.dp))
-                    .border(1.dp, LabColors.Border, RoundedCornerShape(16.dp))
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text("Camera2 Permission Needed", color = LabColors.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                Text(
-                    "Grant camera access to fuse live Camera2 frames with high-rate accelerometer & gyroscope Forster preintegration for real metric scale recovery.",
-                    color = LabColors.TextSecondary, fontSize = 13.sp, lineHeight = 19.sp
-                )
-                Button(
-                    onClick = onRequestPermission,
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = LabColors.Accent, contentColor = LabColors.Background)
-                ) {
-                    Text("Enable Camera2", fontWeight = FontWeight.Bold)
-                }
-            }
+            CameraPermissionPromptCard(
+                description = "Grant camera access to fuse live Camera2 frames with high-rate accelerometer & gyroscope Forster preintegration for real metric scale recovery.",
+                permissionState = permissionState
+            )
         }
         return
     }
@@ -880,7 +842,7 @@ private fun LiveCameraImuVioLab(
             if (!hasRequiredImu) {
                 Text(
                     text = "Hardware Gyroscope + Accelerometer required for Forster IMU preintegration (missing on this device).",
-                    color = LabColors.Danger,
+                    color = LabColors.DangerText,
                     fontSize = 11.5.sp,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -948,8 +910,8 @@ private fun LiveCameraImuVioLab(
                     val tv = textureViewRef ?: return@Button
                     isCapturing = true
                     captureProgress = 0f
-                    activeCaptureJob?.cancel()
-                    activeCaptureJob = scope.launch {
+                    vm.activeCaptureJob?.cancel()
+                    vm.activeCaptureJob = vm.viewModelScope.launch {
                         try {
                             suspend fun captureKeyframe(): Triple<GrayImage, Long, Long>? {
                                 val hw = controller.captureTimestampedGrayFrame(capW, capH, timeoutMs = 1000L)
@@ -969,7 +931,7 @@ private fun LiveCameraImuVioLab(
                             }
 
                             // Phase 0: Hold steady for 300ms so IMU ring records resting gravity
-                            statusText = "Hold steady… measuring resting gravity g_W (0.3s)"
+                            statusText = "Hold steady… measuring resting gravity (0.3 s)"
                             repeat(6) {
                                 delay(50)
                                 captureProgress = (it + 1) * 0.025f
@@ -1048,7 +1010,7 @@ private fun LiveCameraImuVioLab(
                             }
                         } finally {
                             isCapturing = false
-                            activeCaptureJob = null
+                            vm.activeCaptureJob = null
                         }
                     }
                 },
@@ -1114,28 +1076,28 @@ private fun LiveCameraImuVioLab(
                     val sr = lr.scaleResult
                     val obs = sr != null && sr.metricScale.isFinite() && sr.metricScale > 0.02
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        StatCell10("Est Sidestep", if (obs) "${"%.1f".format(lr.baselineMeters * 100.0)} cm" else "Low Accel", if (obs) LabColors.Success else LabColors.Danger)
-                        StatCell10("Scene Depth", if (obs) "${"%.2f".format(lr.medianDepthMeters)} m" else "—", LabColors.Accent)
+                        StatCell10("Est Sidestep", if (obs) "${fmt("%.1f", lr.baselineMeters * 100.0)} cm" else "Low Accel", if (obs) LabColors.Success else LabColors.DangerText)
+                        StatCell10("Scene Depth", if (obs) "${fmt("%.2f", lr.medianDepthMeters)} m" else "—", LabColors.Accent)
                         StatCell10("IMU Samples", "${lr.pre01.sampleCount + lr.pre12.sampleCount}", LabColors.Gyro)
                     }
 
                     // Hand-Eye Camera vs IMU rotation agreement
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        StatCell10("Visual Δθ", "${"%.1f".format(lr.visRotDeg)}°", LabColors.Accent)
-                        StatCell10("IMU Δθ", "${"%.1f".format(lr.imuRotDeg)}°", LabColors.Accel)
-                        StatCell10("R_CB Err", "${"%.1f".format(lr.handEyeConsistencyDeg)}°", LabColors.Success)
+                        StatCell10("Visual Δθ", "${fmt("%.1f", lr.visRotDeg)}°", LabColors.Accent)
+                        StatCell10("IMU Δθ", "${fmt("%.1f", lr.imuRotDeg)}°", LabColors.Accel)
+                        StatCell10("Rᶜᴮ Err", "${fmt("%.1f", lr.handEyeConsistencyDeg)}°", LabColors.Success)
                     }
 
                     Text(
                         text = "KF0↔KF2: ${lr.inliers02} RANSAC inliers • KF1 SE(3) PnP: " +
-                            if (lr.usedPnPForKf1) "${lr.sharedPnPCount} 3-view pts (RMS ${"%.2f".format(lr.pnpRmsPx)} px)" else "IMU-assisted midpoint",
+                            if (lr.usedPnPForKf1) "${lr.sharedPnPCount} 3-view pts (RMS ${fmt("%.2f", lr.pnpRmsPx)} px)" else "IMU-assisted midpoint",
                         color = LabColors.TextSecondary,
                         fontSize = 10.5.sp,
                         fontFamily = FontFamily.Monospace
                     )
                     if (sr != null) {
                         Text(
-                            text = "Forster Δp₀₁=${"%.2f".format(lr.pre01.deltaP.norm())}m  Δp₁₂=${"%.2f".format(lr.pre12.deltaP.norm())}m  •  κ(A)=${"%.1f".format(sr.conditionNumber)}",
+                            text = "Forster Δp₀₁=${fmt("%.2f", lr.pre01.deltaP.norm())}m  Δp₁₂=${fmt("%.2f", lr.pre12.deltaP.norm())}m  •  κ(A)=${fmt("%.1f", sr.conditionNumber)}",
                             color = LabColors.TextSecondary,
                             fontSize = 10.5.sp,
                             fontFamily = FontFamily.Monospace
@@ -1295,10 +1257,10 @@ private fun Row10Table(c0: String, c1: String, c2: String, c3: String, isHeader:
             .padding(horizontal = 8.dp, vertical = if (isHeader) 5.dp else 2.dp),
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(c0, color = if (isHeader) LabColors.TextSecondary else color, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1.35f))
-        Text(c1, color = if (isHeader) LabColors.Accent else color, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(0.9f))
-        Text(c2, color = if (isHeader) LabColors.Accel else color, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1.0f))
-        Text(c3, color = if (isHeader) LabColors.Success else color, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(0.85f))
+        Text(c0, color = if (isHeader) LabColors.TextSecondary else color, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1.35f))
+        Text(c1, color = if (isHeader) LabColors.Accent else color, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(0.9f))
+        Text(c2, color = if (isHeader) LabColors.Accel else color, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1.0f))
+        Text(c3, color = if (isHeader) LabColors.Success else color, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(0.85f))
     }
 }
 

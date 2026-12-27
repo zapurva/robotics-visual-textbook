@@ -1,7 +1,9 @@
 package com.robotics.textbook.camera
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.ImageFormat
 import android.graphics.Matrix
 import android.graphics.SurfaceTexture
@@ -12,6 +14,8 @@ import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.TotalCaptureResult
+import android.hardware.camera2.params.OutputConfiguration
+import android.hardware.camera2.params.SessionConfiguration
 import android.media.Image
 import android.media.ImageReader
 import android.os.Handler
@@ -19,6 +23,7 @@ import android.os.HandlerThread
 import android.os.SystemClock
 import android.util.Size
 import android.view.Surface
+import androidx.core.content.ContextCompat
 import com.robotics.textbook.diagnostics.CrashStore
 import com.robotics.textbook.math.CameraIntrinsics
 import com.robotics.textbook.math.DistortionCoeffs
@@ -33,6 +38,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.Executor
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -213,7 +219,8 @@ data class CameraTelemetry(
  */
 class Camera2Controller(context: Context) {
 
-    private val cameraManager = context.applicationContext.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+    private val appContext = context.applicationContext
+    private val cameraManager = appContext.getSystemService(Context.CAMERA_SERVICE) as CameraManager
 
     private val _profileState = MutableStateFlow(cachedProfile ?: CameraHardwareProfile())
     val profileState: StateFlow<CameraHardwareProfile> = _profileState.asStateFlow()
@@ -442,6 +449,16 @@ class Camera2Controller(context: Context) {
     fun start(surfaceTexture: SurfaceTexture, enableYuvFrames: Boolean = false) {
         stop()
 
+        if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.CAMERA) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            _telemetry.value = _telemetry.value.copy(
+                streaming = false,
+                errorMessage = "Camera permission not granted"
+            )
+            return
+        }
+
         val acquired = try {
             openCloseLock.tryAcquire(1500, TimeUnit.MILLISECONDS)
         } catch (_: InterruptedException) {
@@ -603,9 +620,12 @@ class Camera2Controller(context: Context) {
         if (gen != sessionGeneration) return
         val targets = if (yuvSurface != null) listOf(surface, yuvSurface) else listOf(surface)
         try {
-            @Suppress("DEPRECATION")
-            device.createCaptureSession(
-                targets,
+            val outputs = targets.map { OutputConfiguration(it) }
+            val executor = Executor { command -> handler.post(command) }
+            val sessionConfig = SessionConfiguration(
+                SessionConfiguration.SESSION_REGULAR,
+                outputs,
+                executor,
                 object : CameraCaptureSession.StateCallback() {
                     override fun onConfigured(session: CameraCaptureSession) {
                         val accepted = synchronized(lifecycleLock) {
@@ -636,9 +656,9 @@ class Camera2Controller(context: Context) {
                         CrashStore.logError("Camera2", msg)
                         teardownIfGeneration(gen, errorMessage = msg)
                     }
-                },
-                handler
+                }
             )
+            device.createCaptureSession(sessionConfig)
         } catch (e: Exception) {
             if (gen == sessionGeneration) {
                 CrashStore.logError("Camera2", "createSession exception: ${e.message}")
@@ -722,15 +742,16 @@ class Camera2Controller(context: Context) {
                         result: TotalCaptureResult
                     ) {
                         if (pipeline.generation != sessionGeneration) return
-                        val ts = result.get(CaptureResult.SENSOR_TIMESTAMP) ?: System.nanoTime()
-                        if (lastFrameNs > 0L && ts > lastFrameNs) {
-                            val instFps = (1e9 / (ts - lastFrameNs)).coerceIn(1.0, 120.0)
+                        val nowMono = SystemClock.elapsedRealtimeNanos()
+                        val ts = result.get(CaptureResult.SENSOR_TIMESTAMP) ?: nowMono
+                        if (lastFrameNs > 0L && nowMono > lastFrameNs) {
+                            val instFps = (1e9 / (nowMono - lastFrameNs)).coerceIn(1.0, 120.0)
                             smoothedFps = if (smoothedFps == 0.0) instFps else 0.9 * smoothedFps + 0.1 * instFps
                         }
-                        lastFrameNs = ts
+                        lastFrameNs = nowMono
 
-                        if (ts - lastEmitNs >= 65_000_000L) {
-                            lastEmitNs = ts
+                        if (lastEmitNs == 0L || nowMono - lastEmitNs >= 65_000_000L) {
+                            lastEmitNs = nowMono
                             val expNs = result.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: 0L
                             val iso = result.get(CaptureResult.SENSOR_SENSITIVITY) ?: 0
                             val focus = result.get(CaptureResult.LENS_FOCUS_DISTANCE) ?: 0f

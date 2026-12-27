@@ -229,3 +229,134 @@ class Chapter5LabViewModel : ViewModel() {
     @Volatile var hasMagHardware = true
     @Volatile var syntheticBiasActive = false
 }
+
+// =================================================================================================
+// TRACK 2 VIEWMODELS (Chapters 7–10) — survive configuration changes & cancel jobs in onCleared()
+// =================================================================================================
+
+data class PureRotPairRecord(
+    val ransac: com.robotics.textbook.math.RansacHomographyResult
+)
+
+data class LiveStereoResult(
+    val bmp1: android.graphics.Bitmap,
+    val bmp2: android.graphics.Bitmap,
+    val ransac: com.robotics.textbook.math.RansacFundamentalResult,
+    val decomp: com.robotics.textbook.math.EssentialDecompositionResult,
+    val totalMatches: Int
+)
+
+data class LiveVioCaptureResult(
+    val inliers02: Int,
+    val sharedPnPCount: Int,
+    val usedPnPForKf1: Boolean,
+    val pnpRmsPx: Double,
+    val visRotDeg: Double,
+    val imuRotDeg: Double,
+    val handEyeConsistencyDeg: Double,
+    val pre01: com.robotics.textbook.math.ImuPreintegration,
+    val pre12: com.robotics.textbook.math.ImuPreintegration,
+    val scaleResult: com.robotics.textbook.math.VioScaleInitResult?,
+    val baselineMeters: Double,
+    val medianDepthMeters: Double,
+    val metricCloudWorld: List<Vec3>,
+    val cameraPosesWorld: List<com.robotics.textbook.math.SE3>
+)
+
+class Chapter7LabViewModel : ViewModel() {
+    val frozenBitmapState = androidx.compose.runtime.mutableStateOf<android.graphics.Bitmap?>(null)
+    val rectifiedBitmapState = androidx.compose.runtime.mutableStateOf<android.graphics.Bitmap?>(null)
+    val photoCornersState = androidx.compose.runtime.mutableStateOf(
+        listOf(
+            com.robotics.textbook.math.Vec2(0.24, 0.25),
+            com.robotics.textbook.math.Vec2(0.76, 0.25),
+            com.robotics.textbook.math.Vec2(0.82, 0.75),
+            com.robotics.textbook.math.Vec2(0.18, 0.75)
+        )
+    )
+    var rectifyJob: Job? = null
+
+    override fun onCleared() {
+        rectifyJob?.cancel()
+        rectifyJob = null
+        frozenBitmapState.value = null
+        rectifiedBitmapState.value = null
+        super.onCleared()
+    }
+}
+
+class Chapter8LabViewModel : ViewModel() {
+    val frozenBitmapState = androidx.compose.runtime.mutableStateOf<android.graphics.Bitmap?>(null)
+    val frozenGrayState = androidx.compose.runtime.mutableStateOf<com.robotics.textbook.math.GrayImage?>(null)
+    val dragCornersState = androidx.compose.runtime.mutableStateOf(
+        listOf(
+            com.robotics.textbook.math.Vec2(0.22, 0.24),
+            com.robotics.textbook.math.Vec2(0.78, 0.24),
+            com.robotics.textbook.math.Vec2(0.82, 0.76),
+            com.robotics.textbook.math.Vec2(0.18, 0.76)
+        )
+    )
+
+    // Mode 1: Any Plane
+    val anyPlaneViewsState = androidx.compose.runtime.mutableStateOf<List<com.robotics.textbook.math.PlanarCalibrationView>>(emptyList())
+    val anyPlaneZhangState = androidx.compose.runtime.mutableStateOf<com.robotics.textbook.math.ZhangClosedFormResult?>(null)
+    val anyPlaneLmState = androidx.compose.runtime.mutableStateOf<com.robotics.textbook.math.CalibrationLmResult?>(null)
+
+    // Mode 2: Guided Checkerboard
+    val snappedCornersState = androidx.compose.runtime.mutableStateOf<List<com.robotics.textbook.math.CheckerboardCorner>?>(null)
+    val checkerViewsState = androidx.compose.runtime.mutableStateOf<List<com.robotics.textbook.math.PlanarCalibrationView>>(emptyList())
+    val checkerZhangState = androidx.compose.runtime.mutableStateOf<com.robotics.textbook.math.ZhangClosedFormResult?>(null)
+    val checkerLmState = androidx.compose.runtime.mutableStateOf<com.robotics.textbook.math.CalibrationLmResult?>(null)
+
+    // Mode 3: Pure Rotation
+    val anchorGrayState = androidx.compose.runtime.mutableStateOf<com.robotics.textbook.math.GrayImage?>(null)
+    val anchorFeaturesState = androidx.compose.runtime.mutableStateOf<List<com.robotics.textbook.math.Vec2>>(emptyList())
+    val rotPairsState = androidx.compose.runtime.mutableStateOf<List<PureRotPairRecord>>(emptyList())
+    val latestPairPreviewBitmapState = androidx.compose.runtime.mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)
+    val pureRotResultState = androidx.compose.runtime.mutableStateOf<com.robotics.textbook.math.PureRotationCalibrationResult?>(null)
+    val rotStatusMsgState = androidx.compose.runtime.mutableStateOf<String?>(null)
+
+    var activeJob: Job? = null
+
+    override fun onCleared() {
+        activeJob?.cancel()
+        activeJob = null
+        frozenBitmapState.value = null
+        latestPairPreviewBitmapState.value = null
+        super.onCleared()
+    }
+}
+
+class Chapter9LabViewModel : ViewModel() {
+    val view1BmpState = androidx.compose.runtime.mutableStateOf<android.graphics.Bitmap?>(null)
+    val view1GrayState = androidx.compose.runtime.mutableStateOf<com.robotics.textbook.math.GrayImage?>(null)
+    val view1FeatsState = androidx.compose.runtime.mutableStateOf<List<com.robotics.textbook.math.Vec2>>(emptyList())
+    val stereoResultState = androidx.compose.runtime.mutableStateOf<LiveStereoResult?>(null)
+    val tappedLeftNormState = androidx.compose.runtime.mutableStateOf<com.robotics.textbook.math.Vec2?>(null)
+    val statusMsgState = androidx.compose.runtime.mutableStateOf<String?>(null)
+
+    var activeJob: Job? = null
+
+    override fun onCleared() {
+        activeJob?.cancel()
+        activeJob = null
+        view1BmpState.value = null
+        stereoResultState.value = null
+        super.onCleared()
+    }
+}
+
+class Chapter10LabViewModel : ViewModel() {
+    val liveResultState = androidx.compose.runtime.mutableStateOf<LiveVioCaptureResult?>(null)
+    val statusTextState = androidx.compose.runtime.mutableStateOf(
+        "Hold steady aimed at a textured 3D desk/room, tap Start, then sidestep 25–40 cm sideways over 1.6 s."
+    )
+    var activeCaptureJob: Job? = null
+
+    override fun onCleared() {
+        activeCaptureJob?.cancel()
+        activeCaptureJob = null
+        super.onCleared()
+    }
+}
+

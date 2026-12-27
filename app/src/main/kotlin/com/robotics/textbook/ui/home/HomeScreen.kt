@@ -113,14 +113,14 @@ private val TRACK_2_CHAPTERS = listOf(
         number = 9,
         title = "Epipolar Geometry (E, F) & Triangulation",
         subtitle = "Essential & Fundamental matrices, 8-point RANSAC, live epipolar lines & 3D points.",
-        concepts = "x'ᵀFx = 0 • E = [t]_×R • DLT Triangulation",
+        concepts = "x′ᵀFx = 0 • E = [t]×R • DLT Triangulation",
         available = true
     ),
     ChapterEntry(
         number = 10,
         title = "Visual-Inertial Fusion & SE(3) Optimization",
         subtitle = "Camera–IMU extrinsics, PnP on SE(3), IMU preintegration & metric scale recovery.",
-        concepts = "PnP Gauss–Newton • Preintegration • VIO scale",
+        concepts = "Huber SE(3) PnP • Preintegration • VIO scale",
         available = true
     )
 )
@@ -195,12 +195,12 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Default.Warning, contentDescription = null, tint = LabColors.Danger)
+                        Icon(Icons.Default.Warning, contentDescription = null, tint = LabColors.DangerText)
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Previous Crash Captured", color = LabColors.Danger, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text("Previous Crash Captured", color = LabColors.DangerText, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                             Text("Tap to inspect & copy stack trace in Diagnostics.", color = LabColors.TextSecondary, fontSize = 12.sp)
                         }
-                        Icon(LabIcons.ChevronRight, contentDescription = null, tint = LabColors.Danger)
+                        Icon(LabIcons.ChevronRight, contentDescription = null, tint = LabColors.DangerText)
                     }
                 }
             }
@@ -308,7 +308,7 @@ private fun ChapterCard(
             contentAlignment = Alignment.Center
         ) {
             Text(
-                text = "%02d".format(chapter.number),
+                text = com.robotics.textbook.ui.theme.fmt("%02d", chapter.number),
                 color = if (chapter.available) LabColors.Accent else LabColors.TextSecondary,
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Bold,

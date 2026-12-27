@@ -612,11 +612,12 @@ private fun buildChapterHtml(chapter: TextbookChapter): String {
             }
             .lab-btn {
               margin-top: 6px;
+              min-height: 44px;
               background: #38BDF8;
               color: #0B101B;
               border: none;
               border-radius: 9px;
-              padding: 10px 14px;
+              padding: 11px 14px;
               font-size: 13px;
               font-weight: 700;
               width: 100%;
