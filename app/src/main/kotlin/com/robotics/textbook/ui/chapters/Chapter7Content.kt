@@ -153,7 +153,7 @@ Using the cross-product trick \(\tilde{\mathbf{x}}_i' \times (H\tilde{\mathbf{x}
         ),
         TextbookBlock.Equation(
             latex = """\begin{bmatrix} -x_i & -y_i & -1 & 0 & 0 & 0 & x_i' x_i & x_i' y_i & x_i' \\ 0 & 0 & 0 & -x_i & -y_i & -1 & y_i' x_i & y_i' y_i & y_i' \end{bmatrix} \mathbf{h} = \mathbf{0}""",
-            caption = "Two DLT rows per correspondence. Stacking N ≥ 4 pairs gives A ∈ ℝ^{2N×9}; the unit right singular vector of A with smallest singular value (smallest eigenvector of AᵀA) minimizes ‖Ah‖²."
+            caption = """Two DLT rows per correspondence. Stacking \(N \ge 4\) pairs gives \(A \in \mathbb{R}^{2N\times 9}\); the unit right singular vector of \(A\) with smallest singular value (smallest eigenvector of \(A^\top A\)) minimizes \(\|A\mathbf{h}\|^2\)."""
         ),
         TextbookBlock.Callout(
             kind = CalloutKind.HARDWARE,

@@ -169,10 +169,10 @@ object CameraCalibration {
 
         val eigen = LinearAlgebra.jacobiSymmetricEigen(vtv, maxSweeps = 60)
         val bVec = eigen.smallestEigenvector()
-        val eigMax = eigen.eigenvalues[0].coerceAtLeast(1e-15)
-        val eigSecondMin = eigen.eigenvalues[dim - 2].coerceAtLeast(0.0)
-        val eigMin = eigen.eigenvalues[dim - 1].coerceAtLeast(0.0)
-        val cond = if (eigSecondMin > 1e-14) sqrt(eigMax / eigSecondMin) else 1e9
+        val eigMin = eigen.minEigenvalue().coerceAtLeast(0.0)
+        val eigSecondMin = eigen.secondMinEigenvalue().coerceAtLeast(0.0)
+        val eigMax = eigen.maxEigenvalue().coerceAtLeast(1e-15)
+        val cond = if (eigSecondMin > 1e-14 * eigMax) sqrt(eigMax / eigSecondMin) else 1e9
         // Degenerate if the second-smallest singular value is near zero (rank deficiency >= 2, e.g. parallel planes)
         val isDegenerate = eigSecondMin < 1e-6 * eigMax || cond > 250.0
 

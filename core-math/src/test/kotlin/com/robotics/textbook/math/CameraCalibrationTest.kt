@@ -46,6 +46,14 @@ class CameraCalibrationTest {
         assertNotNull(res)
         res!!
         assertFalse("Well-varied tilted views should not be degenerate", res.isDegenerate)
+        assertTrue(
+            "Well-conditioned IAC condition number must lie in [1, 250) (got ${res.iacConditionNumber})",
+            res.iacConditionNumber >= 1.0 && res.iacConditionNumber < 250.0
+        )
+        assertTrue(
+            "Eigenvalues must be ordered smallest <= secondSmallest (${res.smallestEigenvalue} vs ${res.secondSmallestEigenvalue})",
+            res.smallestEigenvalue <= res.secondSmallestEigenvalue
+        )
         assertEquals(trueK.fx, res.intrinsics.fx, 1e-2)
         assertEquals(trueK.fy, res.intrinsics.fy, 1e-2)
         assertEquals(trueK.cx, res.intrinsics.cx, 1e-2)
@@ -77,9 +85,41 @@ class CameraCalibrationTest {
         if (res != null) {
             assertTrue(
                 "Parallel views must flag degenerate / ill-conditioned V matrix (cond=${res.iacConditionNumber})",
-                res.isDegenerate || res.iacConditionNumber > 200.0
+                res.isDegenerate && res.iacConditionNumber > 250.0
             )
         }
+    }
+
+    @Test
+    fun zhangFlagsNearParallelViewsAsDegenerateWithTrueConditionNumber() {
+        val board = CameraCalibration.generateCheckerboardPlane(cols = 6, rows = 4, squareSize = 1.0)
+        // Nearly parallel orientations (0.08 deg tilt perturbation) keep exact noiseless nullspace
+        // so closed-form K stays valid, while second-smallest singular value collapses -> cond >> 250.
+        val nearParallelPoses = listOf(
+            listOf(20.00, 10.00, 0.00, -0.8, -0.5, 9.0),
+            listOf(20.08, 9.94, 0.05, 0.7, -0.4, 10.0),
+            listOf(19.93, 10.07, -0.04, 0.1, 0.6, 8.5),
+            listOf(20.04, 10.03, 0.06, -0.3, 0.2, 11.0)
+        )
+        val views = nearParallelPoses.map { p ->
+            CameraCalibration.buildSyntheticView(
+                planePoints = board,
+                intrinsics = trueK,
+                distortion = DistortionCoeffs.ZERO,
+                yawDeg = p[0], pitchDeg = p[1], rollDeg = p[2],
+                translation = Vec3(p[3], p[4], p[5])
+            )!!.first
+        }
+
+        val res = CameraCalibration.solveZhangClosedForm(views, trueK.width, trueK.height, zeroSkew = true)
+        assertNotNull("Noiseless near-parallel views should still produce a result to inspect conditioning", res)
+        res!!
+        assertTrue("Near-parallel views must be flagged degenerate (cond=${res.iacConditionNumber})", res.isDegenerate)
+        assertTrue("Near-parallel IAC condition number must exceed 250 (got ${res.iacConditionNumber})", res.iacConditionNumber > 250.0)
+        assertTrue(
+            "smallestEigenvalue (${res.smallestEigenvalue}) must be <= secondSmallestEigenvalue (${res.secondSmallestEigenvalue})",
+            res.smallestEigenvalue <= res.secondSmallestEigenvalue
+        )
     }
 
     @Test
