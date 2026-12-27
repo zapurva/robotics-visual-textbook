@@ -114,7 +114,7 @@ private val TRACK_2_CHAPTERS = listOf(
         title = "Epipolar Geometry (E, F) & Triangulation",
         subtitle = "Essential & Fundamental matrices, 8-point RANSAC, live epipolar lines & 3D points.",
         concepts = "x'ᵀFx = 0 • E = [t]_×R • DLT Triangulation",
-        available = false
+        available = true
     ),
     ChapterEntry(
         number = 10,
