@@ -661,10 +661,10 @@ private fun LiveCamera2LabView(
                 }
 
                 // Top HUD badge
+                val camErr = telemetry.errorMessage
                 Text(
-                    text = if (telemetry.errorMessage != null) telemetry.errorMessage
-                    else "Tap anywhere to unproject 3D ray d̂_C = K⁻¹ũ / ‖·‖",
-                    color = if (telemetry.errorMessage != null) LabColors.Danger else LabColors.TextPrimary,
+                    text = camErr ?: "Tap anywhere to unproject 3D ray d̂_C = K⁻¹ũ / ‖·‖",
+                    color = if (camErr != null) LabColors.Danger else LabColors.TextPrimary,
                     fontSize = 10.5.sp,
                     modifier = Modifier
                         .align(Alignment.TopStart)
