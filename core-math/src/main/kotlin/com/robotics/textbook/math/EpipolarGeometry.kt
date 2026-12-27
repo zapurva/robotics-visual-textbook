@@ -141,6 +141,9 @@ object EpipolarGeometry {
      */
     fun epipoles(f: Mat3): Pair<Vec2?, Vec2?> {
         val svd = LinearAlgebra.svd3x3(f)
+        if (!svd.singularValues.x.isFinite() || svd.singularValues.x < 1e-12) {
+            return null to null
+        }
         val e1h = svd.v.col2()
         val e2h = svd.u.col2()
         val e1 = if (abs(e1h.z) > 1e-7) Vec2(e1h.x / e1h.z, e1h.y / e1h.z) else null
@@ -251,10 +254,11 @@ object EpipolarGeometry {
             fv[6], fv[7], fv[8]
         )
 
-        // Enforce exact rank-2 (sigma_3 = 0) BEFORE un-normalizing
+        // Enforce exact rank-2 (sigma_3 = 0) BEFORE un-normalizing; T2^T * F_norm * T1 preserves rank-2
         val fNormRank2 = enforceRank2(fNormRaw)
         val fUnnorm = if (normalize) t2.transpose() * fNormRank2 * t1 else fNormRank2
-        val fFinal = enforceRank2(fUnnorm)
+        val fFrob = sqrt(fUnnorm.frobeniusNormSq()).coerceAtLeast(1e-15)
+        val fFinal = fUnnorm * (1.0 / fFrob)
 
         var epiSqSum = 0.0
         var sampSqSum = 0.0
@@ -443,7 +447,9 @@ object EpipolarGeometry {
         matches: List<Pair<Vec2, Vec2>>,
         k1: CameraIntrinsics,
         k2: CameraIntrinsics = k1,
-        maxDepthBaselineUnits: Double = 60.0
+        maxDepthBaselineUnits: Double = 200.0,
+        dist1: DistortionCoeffs = DistortionCoeffs.ZERO,
+        dist2: DistortionCoeffs = DistortionCoeffs.ZERO
     ): EssentialDecompositionResult? {
         if (matches.isEmpty()) return null
         val svd = LinearAlgebra.svd3x3(eRaw)
@@ -479,7 +485,7 @@ object EpipolarGeometry {
         val evaluated = rawCandidates.map { (label, pose) ->
             val valid = ArrayList<TriangulatedPoint>(matches.size)
             for ((p1, p2) in matches) {
-                val tri = triangulatePointDlt(p1, p2, pose, k1, k2) ?: continue
+                val tri = triangulatePointDlt(p1, p2, pose, k1, k2, dist1, dist2) ?: continue
                 if (tri.depth1 > 1e-3 && tri.depth2 > 1e-3 &&
                     tri.depth1 < maxDepthBaselineUnits && tri.depth2 < maxDepthBaselineUnits
                 ) {

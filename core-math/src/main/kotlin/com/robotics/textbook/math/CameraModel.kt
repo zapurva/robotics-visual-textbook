@@ -47,13 +47,19 @@ data class DistortionCoeffs(
     }
 
     /**
-     * Exact inverse distortion map (x_d, y_d) -> (x_n, y_n) via 2D Newton-Raphson iteration
-     * using the analytical 2x2 Jacobian of the Brown-Conrady model.
+     * Exact inverse distortion map (x_d, y_d) -> (x_n, y_n) via damped/backtracking
+     * 2D Newton-Raphson iteration using the analytical 2x2 Jacobian of the Brown-Conrady model.
+     * Prevents divergence near radial distortion folds under strong barrel distortion.
      */
-    fun undistortNormalized(xd: Double, yd: Double, maxIterations: Int = 12): Vec2 {
+    fun undistortNormalized(xd: Double, yd: Double, maxIterations: Int = 16): Vec2 {
         if (isZero) return Vec2(xd, yd)
         var x = xd
         var y = yd
+
+        fun evalResidual(cx: Double, cy: Double): Pair<Double, Double> {
+            val d = distortNormalized(cx, cy)
+            return (d.x - xd) to (d.y - yd)
+        }
 
         for (iter in 0 until maxIterations) {
             val r2 = x * x + y * y
@@ -64,7 +70,8 @@ data class DistortionCoeffs(
 
             val fx = x * rad + 2.0 * p1 * x * y + p2 * (r2 + 2.0 * x * x) - xd
             val fy = y * rad + p1 * (r2 + 2.0 * y * y) + 2.0 * p2 * x * y - yd
-            if (fx * fx + fy * fy < 1e-22) break
+            val resSq = fx * fx + fy * fy
+            if (resSq < 1e-22) break
 
             // Exact 2x2 Jacobian J = d(x_d, y_d) / d(x, y)
             val j00 = rad + 2.0 * x * x * dRadDr2 + 2.0 * p1 * y + 6.0 * p2 * x
@@ -73,13 +80,51 @@ data class DistortionCoeffs(
             val j11 = rad + 2.0 * y * y * dRadDr2 + 6.0 * p1 * y + 2.0 * p2 * x
 
             val det = j00 * j11 - j01 * j10
-            if (abs(det) < 1e-12) break
+            var dx: Double
+            var dy: Double
+            if (abs(det) >= 1e-10) {
+                dx = (j11 * fx - j01 * fy) / det
+                dy = (-j10 * fx + j00 * fy) / det
+            } else {
+                // Levenberg-damped Gauss-Newton fallback near radial distortion fold
+                val h00 = j00 * j00 + j10 * j10 + 1e-4
+                val h01 = j00 * j01 + j10 * j11
+                val h11 = j01 * j01 + j11 * j11 + 1e-4
+                val g0 = j00 * fx + j10 * fy
+                val g1 = j01 * fx + j11 * fy
+                val hDet = h00 * h11 - h01 * h01
+                if (abs(hDet) < 1e-16) break
+                dx = (h11 * g0 - h01 * g1) / hDet
+                dy = (-h01 * g0 + h00 * g1) / hDet
+            }
 
-            val dx = (j11 * fx - j01 * fy) / det
-            val dy = (-j10 * fx + j00 * fy) / det
-            x -= dx
-            y -= dy
-            if (dx * dx + dy * dy < 1e-22) break
+            // Cap single-step displacement to avoid jumping across radial folds
+            val stepNorm = sqrt(dx * dx + dy * dy)
+            if (!stepNorm.isFinite()) break
+            if (stepNorm > 0.5) {
+                val cap = 0.5 / stepNorm
+                dx *= cap
+                dy *= cap
+            }
+
+            // Backtracking line search to guarantee monotonic residual reduction
+            var alpha = 1.0
+            var accepted = false
+            for (bt in 0 until 8) {
+                val candX = x - alpha * dx
+                val candY = y - alpha * dy
+                val (rfx, rfy) = evalResidual(candX, candY)
+                if (rfx * rfx + rfy * rfy < resSq) {
+                    x = candX
+                    y = candY
+                    accepted = true
+                    break
+                }
+                alpha *= 0.5
+            }
+            if (!accepted) break
+            val appliedSq = alpha * alpha * (dx * dx + dy * dy)
+            if (appliedSq < 1e-22) break
         }
         return Vec2(x, y)
     }
@@ -91,9 +136,9 @@ data class DistortionCoeffs(
 
 /**
  * Pinhole camera intrinsic calibration matrix K:
- *   K = [ fx   0  cx ]
- *       [  0  fy  cy ]
- *       [  0   0   1 ]
+ *   K = [ fx  skew  cx ]
+ *       [  0   fy   cy ]
+ *       [  0    0    1 ]
  */
 data class CameraIntrinsics(
     val fx: Double,
@@ -101,16 +146,17 @@ data class CameraIntrinsics(
     val cx: Double,
     val cy: Double,
     val width: Int,
-    val height: Int
+    val height: Int,
+    val skew: Double = 0.0
 ) {
     fun kMatrix(): Mat3 = Mat3(
-        fx, 0.0, cx,
+        fx, skew, cx,
         0.0, fy, cy,
         0.0, 0.0, 1.0
     )
 
     fun kInverse(): Mat3 = Mat3(
-        1.0 / fx, 0.0, -cx / fx,
+        1.0 / fx, -skew / (fx * fy), (skew * cy - cx * fy) / (fx * fy),
         0.0, 1.0 / fy, -cy / fy,
         0.0, 0.0, 1.0
     )
@@ -124,7 +170,7 @@ data class CameraIntrinsics(
         if (pCam.z <= 1e-6) return null
         val xn = pCam.x / pCam.z
         val yn = pCam.y / pCam.z
-        return Vec2(fx * xn + cx, fy * yn + cy)
+        return Vec2(fx * xn + skew * yn + cx, fy * yn + cy)
     }
 
     /** Full camera projection including Brown-Conrady radial & tangential distortion. */
@@ -133,7 +179,7 @@ data class CameraIntrinsics(
         val xn = pCam.x / pCam.z
         val yn = pCam.y / pCam.z
         val d = dist.distortNormalized(xn, yn)
-        return Vec2(fx * d.x + cx, fy * d.y + cy)
+        return Vec2(fx * d.x + skew * d.y + cx, fy * d.y + cy)
     }
 
     /** Projects a 3D world point through extrinsic pose T_CW = [R_CW | t_CW] and intrinsics/distortion. */
@@ -145,8 +191,8 @@ data class CameraIntrinsics(
 
     /** Back-projects a pixel (u, v) to ideal normalized image-plane coordinates (x_n, y_n). */
     fun unprojectToNormalized(pixel: Vec2, dist: DistortionCoeffs = DistortionCoeffs.ZERO): Vec2 {
-        val xd = (pixel.x - cx) / fx
         val yd = (pixel.y - cy) / fy
+        val xd = (pixel.x - cx - skew * yd) / fx
         return dist.undistortNormalized(xd, yd)
     }
 

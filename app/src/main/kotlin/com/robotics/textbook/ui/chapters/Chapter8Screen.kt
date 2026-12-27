@@ -1,17 +1,11 @@
 package com.robotics.textbook.ui.chapters
 
-import android.Manifest
-import android.content.pm.PackageManager
-import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
 import android.view.TextureView
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,11 +13,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -43,15 +39,14 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
@@ -59,27 +54,29 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.robotics.textbook.camera.Camera2Controller
+import com.robotics.textbook.camera.CameraPermissionPromptCard
+import com.robotics.textbook.camera.CameraPermissionState
+import com.robotics.textbook.camera.rememberCameraPermissionState
 import com.robotics.textbook.math.CalibrationLmResult
 import com.robotics.textbook.math.CameraCalibration
 import com.robotics.textbook.math.CameraIntrinsics
-import com.robotics.textbook.math.CheckerboardCorner
 import com.robotics.textbook.math.DistortionCoeffs
 import com.robotics.textbook.math.GrayImage
 import com.robotics.textbook.math.ImageFeatures
-import com.robotics.textbook.math.Mat3
 import com.robotics.textbook.math.PlanarCalibrationView
-import com.robotics.textbook.math.PureRotationCalibrationResult
-import com.robotics.textbook.math.RansacHomographyResult
 import com.robotics.textbook.math.Vec2
 import com.robotics.textbook.math.Vec3
 import com.robotics.textbook.math.ZhangClosedFormResult
@@ -87,6 +84,7 @@ import com.robotics.textbook.ui.components.ChapterLabShell
 import com.robotics.textbook.ui.components.LatexFormulaCard
 import com.robotics.textbook.ui.theme.LabColors
 import com.robotics.textbook.ui.theme.LabIcons
+import com.robotics.textbook.ui.theme.fmt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -127,28 +125,17 @@ private enum class CheckerGridSize(val label: String, val cols: Int, val rows: I
 private data class SandboxRunState(
     val zhang: ZhangClosedFormResult?,
     val lm: CalibrationLmResult?,
-    val viewCount: Int
-)
-
-private data class PureRotPairRecord(
-    val ransac: RansacHomographyResult
+    val solvedViews: List<PlanarCalibrationView> = emptyList()
 )
 
 @Composable
 fun Chapter8Screen(onBack: () -> Unit) {
     val context = LocalContext.current
-    var activeTab by remember { mutableStateOf(Chapter8Tab.READ) }
+    val labVm: Chapter8LabViewModel = viewModel()
+    var activeTab by rememberSaveable { mutableStateOf(Chapter8Tab.READ) }
 
     val cameraController = remember { Camera2Controller(context) }
-    var hasCameraPerm by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
-                PackageManager.PERMISSION_GRANTED
-        )
-    }
-    val permissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted -> hasCameraPerm = granted }
+    val cameraPermState = rememberCameraPermissionState()
 
     var sandboxResetTrigger by remember { mutableIntStateOf(0) }
 
@@ -184,9 +171,9 @@ fun Chapter8Screen(onBack: () -> Unit) {
         when (activeTab) {
             Chapter8Tab.SANDBOX -> VirtualCalibrationRigSandbox(resetTrigger = sandboxResetTrigger)
             Chapter8Tab.CAMERA_LAB -> LiveCalibrationCameraLab(
+                vm = labVm,
                 controller = cameraController,
-                hasPermission = hasCameraPerm,
-                onRequestPermission = { permissionLauncher.launch(Manifest.permission.CAMERA) }
+                permissionState = cameraPermState
             )
             Chapter8Tab.READ -> Unit
         }
@@ -206,13 +193,13 @@ private fun VirtualCalibrationRigSandbox(resetTrigger: Int) {
     val boardPts = remember { CameraCalibration.generateCheckerboardPlane(cols, rows, 1.0) }
 
     // Ground-truth virtual camera controls
-    var focalMm by remember { mutableFloatStateOf(28f) }
-    var trueK1 by remember { mutableFloatStateOf(-0.20f) }
-    var noiseStdPx by remember { mutableFloatStateOf(0.25f) }
+    var focalMm by rememberSaveable { mutableFloatStateOf(28f) }
+    var trueK1 by rememberSaveable { mutableFloatStateOf(-0.20f) }
+    var noiseStdPx by rememberSaveable { mutableFloatStateOf(0.25f) }
 
     // Aiming sliders for next captured virtual board pose
-    var yawDeg by remember { mutableFloatStateOf(24f) }
-    var pitchDeg by remember { mutableFloatStateOf(-16f) }
+    var yawDeg by rememberSaveable { mutableFloatStateOf(24f) }
+    var pitchDeg by rememberSaveable { mutableFloatStateOf(-16f) }
 
     val trueK = remember(focalMm) {
         CameraIntrinsics.fromFocalMm(
@@ -228,7 +215,7 @@ private fun VirtualCalibrationRigSandbox(resetTrigger: Int) {
     }
 
     var capturedViews by remember { mutableStateOf<List<PlanarCalibrationView>>(emptyList()) }
-    var runState by remember { mutableStateOf(SandboxRunState(null, null, 0)) }
+    var runState by remember { mutableStateOf(SandboxRunState(null, null, emptyList())) }
     var isDegeneratePreset by remember { mutableStateOf(false) }
 
     // Helper to populate 5 varied 3D views
@@ -262,21 +249,22 @@ private fun VirtualCalibrationRigSandbox(resetTrigger: Int) {
 
     // Solve Zhang + Schur-LM off the main thread whenever capturedViews changes
     LaunchedEffect(capturedViews) {
-        if (capturedViews.size < 3) {
-            runState = SandboxRunState(null, null, capturedViews.size)
+        val viewsSnapshot = capturedViews.toList()
+        if (viewsSnapshot.size < 3) {
+            runState = SandboxRunState(null, null, viewsSnapshot)
         } else {
             runState = withContext(Dispatchers.Default) {
-                val z = CameraCalibration.solveZhangClosedForm(capturedViews, sensorW, sensorH, zeroSkew = true)
+                val z = CameraCalibration.solveZhangClosedForm(viewsSnapshot, sensorW, sensorH, zeroSkew = true)
                 val lm = if (z != null && !z.isDegenerate) {
                     CameraCalibration.refineLevenbergMarquardt(
-                        views = capturedViews,
+                        views = viewsSnapshot,
                         initialIntrinsics = z.intrinsics,
                         initialPoses = z.poses,
                         refineDistortion = true,
                         maxIterations = 30
                     )
                 } else null
-                SandboxRunState(z, lm, capturedViews.size)
+                SandboxRunState(z, lm, viewsSnapshot)
             }
         }
     }
@@ -365,12 +353,13 @@ private fun VirtualCalibrationRigSandbox(resetTrigger: Int) {
                     }
                 }
 
-                // Draw amplified (12x) reprojection error vectors on view 0: Red = Zhang Closed-Form, Green = Schur-LM
+                // Draw amplified (10x) reprojection error vectors on view 0 using paired solvedViews
                 val z = runState.zhang
                 val lm = runState.lm
-                if (capturedViews.isNotEmpty() && z != null) {
-                    val v0 = capturedViews.first()
-                    val p0Z = z.poses.first()
+                val v0 = runState.solvedViews.firstOrNull()
+                val p0Z = z?.poses?.firstOrNull()
+                if (v0 != null && z != null && p0Z != null) {
+                    val p0Lm = lm?.poses?.firstOrNull()
                     for (j in v0.planePoints.indices) {
                         val obs = v0.imagePoints[j]
                         val projZ = z.intrinsics.projectWorld(Vec3(v0.planePoints[j].x, v0.planePoints[j].y, 0.0), p0Z)
@@ -384,10 +373,10 @@ private fun VirtualCalibrationRigSandbox(resetTrigger: Int) {
                                 strokeWidth = 2.0f
                             )
                         }
-                        if (lm != null) {
+                        if (lm != null && p0Lm != null) {
                             val projLm = lm.intrinsics.projectWorld(
                                 Vec3(v0.planePoints[j].x, v0.planePoints[j].y, 0.0),
-                                lm.poses.first(),
+                                p0Lm,
                                 lm.distortion
                             )
                             if (projLm != null) {
@@ -415,7 +404,7 @@ private fun VirtualCalibrationRigSandbox(resetTrigger: Int) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text("${capturedViews.size} views", color = LabColors.Accent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                Text("─ Zhang err×10", color = LabColors.Danger, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Text("─ Zhang err×10", color = LabColors.DangerText, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 Text("─ LM err×10", color = LabColors.Success, fontSize = 10.sp, fontWeight = FontWeight.Bold)
             }
         }
@@ -487,7 +476,7 @@ private fun VirtualCalibrationRigSandbox(resetTrigger: Int) {
                 modifier = Modifier.weight(1f),
                 shape = RoundedCornerShape(10.dp)
             ) {
-                Text("Parallel!", fontSize = 11.5.sp, color = LabColors.Danger)
+                Text("Parallel!", fontSize = 11.5.sp, color = LabColors.DangerText)
             }
         }
 
@@ -504,42 +493,48 @@ private fun VirtualCalibrationRigSandbox(resetTrigger: Int) {
             val lm = runState.lm
 
             // Conditioning / Degeneracy banner
-            val statusColor = when {
+            val isBad = z != null && (z.isDegenerate || isDegeneratePreset)
+            val statusTextColor = when {
                 z == null -> LabColors.TextSecondary
-                z.isDegenerate || isDegeneratePreset -> LabColors.Danger
+                isBad -> LabColors.DangerText
+                else -> LabColors.Success
+            }
+            val statusBgColor = when {
+                z == null -> LabColors.TextSecondary
+                isBad -> LabColors.Danger
                 else -> LabColors.Success
             }
             val statusText = when {
                 capturedViews.size < 3 -> "Capture at least 3 tilted views to solve Vb = 0"
                 z == null -> "DEGENERATE: ω not positive definite — vary plane tilt!"
-                z.isDegenerate -> "DEGENERATE (Parallel Planes!): κ(V) = ${"%.1e".format(z.iacConditionNumber)} — V lost rank!"
-                else -> "Well-Conditioned IAC: κ(V) = ${"%.1f".format(z.iacConditionNumber)} (${lm?.iterations ?: 0} LM iters)"
+                z.isDegenerate -> "DEGENERATE (Parallel Planes!): κ(V) = ${fmt("%.1e", z.iacConditionNumber)} — V lost rank!"
+                else -> "Well-Conditioned IAC: κ(V) = ${fmt("%.1f", z.iacConditionNumber)} (${lm?.iterations ?: 0} LM iters)"
             }
             Text(
                 text = statusText,
-                color = statusColor,
+                color = statusTextColor,
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(statusColor.copy(alpha = 0.12f), RoundedCornerShape(8.dp))
+                    .background(statusBgColor.copy(alpha = 0.12f), RoundedCornerShape(8.dp))
                     .padding(horizontal = 10.dp, vertical = 6.dp)
             )
 
             // Parameter Comparison Table
             if (z != null) {
                 ComparisonHeaderRow("Param", "Truth", "Zhang IAC", "Schur-LM")
-                ComparisonValueRow("fx (px)", "%.1f".format(trueK.fx), "%.1f".format(z.intrinsics.fx), lm?.let { "%.1f".format(it.intrinsics.fx) } ?: "—")
-                ComparisonValueRow("fy (px)", "%.1f".format(trueK.fy), "%.1f".format(z.intrinsics.fy), lm?.let { "%.1f".format(it.intrinsics.fy) } ?: "—")
-                ComparisonValueRow("cx (px)", "%.1f".format(trueK.cx), "%.1f".format(z.intrinsics.cx), lm?.let { "%.1f".format(it.intrinsics.cx) } ?: "—")
-                ComparisonValueRow("cy (px)", "%.1f".format(trueK.cy), "%.1f".format(z.intrinsics.cy), lm?.let { "%.1f".format(it.intrinsics.cy) } ?: "—")
-                ComparisonValueRow("k₁", "%.3f".format(trueDist.k1), "0.000", lm?.let { "%.3f".format(it.distortion.k1) } ?: "—")
-                ComparisonValueRow("k₂", "%.3f".format(trueDist.k2), "0.000", lm?.let { "%.3f".format(it.distortion.k2) } ?: "—")
+                ComparisonValueRow("fx (px)", fmt("%.1f", trueK.fx), fmt("%.1f", z.intrinsics.fx), lm?.let { fmt("%.1f", it.intrinsics.fx) } ?: "—")
+                ComparisonValueRow("fy (px)", fmt("%.1f", trueK.fy), fmt("%.1f", z.intrinsics.fy), lm?.let { fmt("%.1f", it.intrinsics.fy) } ?: "—")
+                ComparisonValueRow("cx (px)", fmt("%.1f", trueK.cx), fmt("%.1f", z.intrinsics.cx), lm?.let { fmt("%.1f", it.intrinsics.cx) } ?: "—")
+                ComparisonValueRow("cy (px)", fmt("%.1f", trueK.cy), fmt("%.1f", z.intrinsics.cy), lm?.let { fmt("%.1f", it.intrinsics.cy) } ?: "—")
+                ComparisonValueRow("k₁", fmt("%.3f", trueDist.k1), "0.000", lm?.let { fmt("%.3f", it.distortion.k1) } ?: "—")
+                ComparisonValueRow("k₂", fmt("%.3f", trueDist.k2), "0.000", lm?.let { fmt("%.3f", it.distortion.k2) } ?: "—")
                 ComparisonValueRow(
                     "RMS (px)",
-                    "σ=${"%.2f".format(noiseStdPx)}",
-                    "%.2f".format(z.rmsReprojectionPx),
-                    lm?.let { "%.2f".format(it.finalRmsPx) } ?: "—",
+                    "σ=${fmt("%.2f", noiseStdPx)}",
+                    fmt("%.2f", z.rmsReprojectionPx),
+                    lm?.let { fmt("%.2f", it.finalRmsPx) } ?: "—",
                     highlightLast = true
                 )
 
@@ -560,11 +555,11 @@ private fun VirtualCalibrationRigSandbox(resetTrigger: Int) {
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Text("Ground-Truth Lens & Next Board Pose", color = LabColors.Accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            LabeledSlider8("Focal Length f", "${"%.0f".format(focalMm)} mm", focalMm, 18f..50f, LabColors.Accent) { focalMm = it }
-            LabeledSlider8("Barrel/Pincushion k₁", "${"%+.2f".format(trueK1)}", trueK1, -0.35f..0.20f, LabColors.Accel) { trueK1 = it }
-            LabeledSlider8("Corner Noise σ", "${"%.2f".format(noiseStdPx)} px", noiseStdPx, 0f..1.2f, LabColors.Gyro) { noiseStdPx = it }
-            LabeledSlider8("Next Board Yaw", "${"%+.0f".format(yawDeg)}°", yawDeg, -40f..40f, LabColors.Success) { yawDeg = it }
-            LabeledSlider8("Next Board Pitch", "${"%+.0f".format(pitchDeg)}°", pitchDeg, -40f..40f, LabColors.Success) { pitchDeg = it }
+            LabeledSlider8("Focal Length f", "${fmt("%.0f", focalMm)} mm", focalMm, 18f..50f, LabColors.Accent) { focalMm = it }
+            LabeledSlider8("Barrel/Pincushion k₁", fmt("%+.2f", trueK1), trueK1, -0.35f..0.20f, LabColors.Accel) { trueK1 = it }
+            LabeledSlider8("Corner Noise σ", "${fmt("%.2f", noiseStdPx)} px", noiseStdPx, 0f..1.2f, LabColors.Gyro) { noiseStdPx = it }
+            LabeledSlider8("Next Board Yaw", "${fmt("%+.0f", yawDeg)}°", yawDeg, -40f..40f, LabColors.Success) { yawDeg = it }
+            LabeledSlider8("Next Board Pitch", "${fmt("%+.0f", pitchDeg)}°", pitchDeg, -40f..40f, LabColors.Success) { pitchDeg = it }
 
             OutlinedButton(
                 onClick = { capturedViews = emptyList() },
@@ -589,7 +584,7 @@ private fun LmSparkline(history: List<Double>) {
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Text(
-            text = "Schur-LM Convergence: ${"%.2f".format(history.first())} px → ${"%.2f".format(history.last())} px (${history.size - 1} steps)",
+            text = "Schur-LM Convergence: ${fmt("%.2f", history.first())} px → ${fmt("%.2f", history.last())} px (${history.size - 1} steps)",
             color = LabColors.Success,
             fontSize = 10.5.sp,
             fontFamily = FontFamily.Monospace,
@@ -616,12 +611,12 @@ private fun LmSparkline(history: List<Double>) {
 
 @Composable
 private fun LiveCalibrationCameraLab(
+    vm: Chapter8LabViewModel,
     controller: Camera2Controller,
-    hasPermission: Boolean,
-    onRequestPermission: () -> Unit
+    permissionState: CameraPermissionState
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
-    val scope = rememberCoroutineScope()
+    val hasPermission = permissionState.hasPermission
     LaunchedEffect(controller) {
         controller.ensureProfileLoaded()
     }
@@ -630,41 +625,39 @@ private fun LiveCalibrationCameraLab(
         controller.telemetry.map { it.streaming }.distinctUntilChanged()
     }.collectAsState(initial = false)
 
-    var mode by remember { mutableStateOf(LiveCalibMode.ANY_PLANE) }
+    var mode by rememberSaveable { mutableStateOf(LiveCalibMode.ANY_PLANE) }
     var textureViewRef by remember { mutableStateOf<TextureView?>(null) }
     var surfaceTexRef by remember { mutableStateOf<SurfaceTexture?>(null) }
 
-    // --- Shared Frozen-Frame State for Any Plane & Checkerboard ---
-    var frozenBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    // --- Shared Frozen-Frame State for Any Plane & Checkerboard (ViewModel-backed) ---
+    var frozenBitmap by vm.frozenBitmapState
     val frozenImageBitmap = remember(frozenBitmap) { frozenBitmap?.asImageBitmap() }
-    var frozenGray by remember { mutableStateOf<GrayImage?>(null) }
-    var dragCorners by remember {
-        mutableStateOf(listOf(Vec2(0.22, 0.24), Vec2(0.78, 0.24), Vec2(0.82, 0.76), Vec2(0.18, 0.76)))
-    }
+    var frozenGray by vm.frozenGrayState
+    var dragCorners by vm.dragCornersState
     var activeHandle by remember { mutableIntStateOf(-1) }
 
     // --- Mode 1: Any Plane ---
-    var planeAspect by remember { mutableStateOf(CalibPlaneAspect.A4) }
-    var anyPlaneViews by remember { mutableStateOf<List<PlanarCalibrationView>>(emptyList()) }
-    var anyPlaneZhang by remember { mutableStateOf<ZhangClosedFormResult?>(null) }
-    var anyPlaneLm by remember { mutableStateOf<CalibrationLmResult?>(null) }
+    var planeAspect by rememberSaveable { mutableStateOf(CalibPlaneAspect.A4) }
+    var anyPlaneViews by vm.anyPlaneViewsState
+    var anyPlaneZhang by vm.anyPlaneZhangState
+    var anyPlaneLm by vm.anyPlaneLmState
 
     // --- Mode 2: Guided Checkerboard ---
-    var checkerGrid by remember { mutableStateOf(CheckerGridSize.GRID_6X4) }
-    var snappedCorners by remember { mutableStateOf<List<CheckerboardCorner>?>(null) }
+    var checkerGrid by rememberSaveable { mutableStateOf(CheckerGridSize.GRID_6X4) }
+    var snappedCorners by vm.snappedCornersState
     var isSnapping by remember { mutableStateOf(false) }
-    var checkerViews by remember { mutableStateOf<List<PlanarCalibrationView>>(emptyList()) }
-    var checkerZhang by remember { mutableStateOf<ZhangClosedFormResult?>(null) }
-    var checkerLm by remember { mutableStateOf<CalibrationLmResult?>(null) }
+    var checkerViews by vm.checkerViewsState
+    var checkerZhang by vm.checkerZhangState
+    var checkerLm by vm.checkerLmState
 
     // --- Mode 3: Pure Rotation Feature Self-Calibration ---
-    var anchorGray by remember { mutableStateOf<GrayImage?>(null) }
-    var anchorFeatures by remember { mutableStateOf<List<Vec2>>(emptyList()) }
-    var rotPairs by remember { mutableStateOf<List<PureRotPairRecord>>(emptyList()) }
-    var latestPairPreviewBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
-    var pureRotResult by remember { mutableStateOf<PureRotationCalibrationResult?>(null) }
+    var anchorGray by vm.anchorGrayState
+    var anchorFeatures by vm.anchorFeaturesState
+    var rotPairs by vm.rotPairsState
+    var latestPairPreviewBitmap by vm.latestPairPreviewBitmapState
+    var pureRotResult by vm.pureRotResultState
     var isProcessingRot by remember { mutableStateOf(false) }
-    var rotStatusMsg by remember { mutableStateOf<String?>(null) }
+    var rotStatusMsg by vm.rotStatusMsgState
 
     val captureW = 600
     val captureH = 800
@@ -822,14 +815,19 @@ private fun LiveCalibrationCameraLab(
                 Box(
                     modifier = Modifier
                         .weight(1f)
+                        .defaultMinSize(minHeight = 44.dp)
                         .clip(RoundedCornerShape(7.dp))
                         .background(if (sel) LabColors.Accent else Color.Transparent)
-                        .clickable {
-                            mode = m
-                            frozenBitmap = null
-                            frozenGray = null
-                            snappedCorners = null
-                        }
+                        .selectable(
+                            selected = sel,
+                            role = Role.Tab,
+                            onClick = {
+                                mode = m
+                                frozenBitmap = null
+                                frozenGray = null
+                                snappedCorners = null
+                            }
+                        )
                         .padding(vertical = 8.dp),
                     contentAlignment = Alignment.Center
                 ) {
@@ -837,35 +835,19 @@ private fun LiveCalibrationCameraLab(
                         text = m.label,
                         color = if (sel) LabColors.Background else LabColors.TextSecondary,
                         fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
         }
 
         if (!hasPermission) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(LabColors.Surface, RoundedCornerShape(16.dp))
-                    .border(1.dp, LabColors.Border, RoundedCornerShape(16.dp))
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text("Camera2 Permission Needed", color = LabColors.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                Text(
-                    text = "Grant camera access to calibrate your phone three ways — Any Plane (book/A4), Guided Sub-Pixel Checkerboard, or Targetless Pure Rotation — and benchmark against factory Camera2 K.",
-                    color = LabColors.TextSecondary, fontSize = 13.sp, lineHeight = 19.sp
-                )
-                Button(
-                    onClick = onRequestPermission,
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = LabColors.Accent, contentColor = LabColors.Background)
-                ) {
-                    Text("Enable Camera2", fontWeight = FontWeight.Bold)
-                }
-            }
+            CameraPermissionPromptCard(
+                description = "Grant camera access to calibrate your phone three ways — Any Plane (book/A4), Guided Sub-Pixel Checkerboard, or Targetless Pure Rotation — and benchmark against factory Camera2 K.",
+                permissionState = permissionState
+            )
             return@Column
         }
 
@@ -877,15 +859,20 @@ private fun LiveCalibrationCameraLab(
                     Box(
                         modifier = Modifier
                             .weight(1f)
+                            .defaultMinSize(minHeight = 44.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .background(if (sel) LabColors.Accent.copy(alpha = 0.2f) else LabColors.Surface)
                             .border(1.dp, if (sel) LabColors.Accent else LabColors.Border, RoundedCornerShape(8.dp))
-                            .clickable {
-                                if (planeAspect != a) {
-                                    planeAspect = a
-                                    anyPlaneViews = emptyList()
+                            .selectable(
+                                selected = sel,
+                                role = Role.Tab,
+                                onClick = {
+                                    if (planeAspect != a) {
+                                        planeAspect = a
+                                        anyPlaneViews = emptyList()
+                                    }
                                 }
-                            }
+                            )
                             .padding(vertical = 6.dp),
                         contentAlignment = Alignment.Center
                     ) {
@@ -900,16 +887,21 @@ private fun LiveCalibrationCameraLab(
                     Box(
                         modifier = Modifier
                             .weight(1f)
+                            .defaultMinSize(minHeight = 44.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .background(if (sel) LabColors.Accent.copy(alpha = 0.2f) else LabColors.Surface)
                             .border(1.dp, if (sel) LabColors.Accent else LabColors.Border, RoundedCornerShape(8.dp))
-                            .clickable {
-                                if (checkerGrid != g) {
-                                    checkerGrid = g
-                                    checkerViews = emptyList()
-                                    snappedCorners = null
+                            .selectable(
+                                selected = sel,
+                                role = Role.Tab,
+                                onClick = {
+                                    if (checkerGrid != g) {
+                                        checkerGrid = g
+                                        checkerViews = emptyList()
+                                        snappedCorners = null
+                                    }
                                 }
-                            }
+                            )
                             .padding(vertical = 6.dp),
                         contentAlignment = Alignment.Center
                     ) {
@@ -985,7 +977,8 @@ private fun LiveCalibrationCameraLab(
                             val bmp = tv.getBitmap(rotW, rotH) ?: return@Button
                             isProcessingRot = true
                             rotStatusMsg = "Detecting Shi-Tomasi corners..."
-                            scope.launch {
+                            vm.activeJob?.cancel()
+                            vm.activeJob = vm.viewModelScope.launch {
                                 try {
                                     val (gray, feats) = withContext(Dispatchers.Default) {
                                         val px = IntArray(rotW * rotH)
@@ -1024,7 +1017,8 @@ private fun LiveCalibrationCameraLab(
                             val bmp = tv.getBitmap(rotW, rotH) ?: return@Button
                             isProcessingRot = true
                             rotStatusMsg = "Matching ZNCC patches & running RANSAC..."
-                            scope.launch {
+                            vm.activeJob?.cancel()
+                            vm.activeJob = vm.viewModelScope.launch {
                                 try {
                                     val (ransac, matchCount) = withContext(Dispatchers.Default) {
                                         val px = IntArray(rotW * rotH)
@@ -1038,7 +1032,7 @@ private fun LiveCalibrationCameraLab(
                                     if (ransac != null && ransac.inliers.size >= 12) {
                                         rotPairs = (rotPairs + PureRotPairRecord(ransac)).takeLast(MAX_ROT_PAIRS)
                                         latestPairPreviewBitmap = bmp.asImageBitmap()
-                                        rotStatusMsg = "Pair #${rotPairs.size}: ${ransac.inliers.size}/$matchCount RANSAC inliers (RMS ${"%.2f".format(ransac.rmsInlierErrorPx)} px)"
+                                        rotStatusMsg = "Pair #${rotPairs.size}: ${ransac.inliers.size}/$matchCount RANSAC inliers (RMS ${fmt("%.2f", ransac.rmsInlierErrorPx)} px)"
                                     } else {
                                         bmp.recycle()
                                         rotStatusMsg = "Only ${ransac?.inliers?.size ?: 0} inliers (from $matchCount matches). Rotate slightly less (12°–20°) with more scene texture."
@@ -1268,8 +1262,9 @@ private fun LiveCalibrationCameraLab(
                 if (latestPair != null && latestPreview != null) {
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .height(210.dp)
+                            .fillMaxWidth(0.72f)
+                            .align(Alignment.CenterHorizontally)
+                            .aspectRatio(3f / 4f)
                             .clip(RoundedCornerShape(14.dp))
                             .border(1.dp, LabColors.Success.copy(alpha = 0.6f), RoundedCornerShape(14.dp))
                     ) {
@@ -1325,13 +1320,13 @@ private fun LiveCalibrationCameraLab(
                         val facHfov = factoryK300.hfovDeg()
 
                         ComparisonHeaderRow("Metric", "Self-Calib", "Factory K", "Delta")
-                        ComparisonValueRow("f (600px)", "%.1f".format(estF600), "%.1f".format(facF), "${"%.1f".format(pctErr)}%", highlightLast = true)
-                        ComparisonValueRow("HFOV", "${"%.1f".format(estHfov)}°", "${"%.1f".format(facHfov)}°", "${"%+.1f".format(estHfov - facHfov)}°")
-                        ComparisonValueRow("Pairs", "${pr.pairCount}", "—", "res=${"%.3f".format(pr.meanAlgebraicResidual)}")
+                        ComparisonValueRow("f (600px)", fmt("%.1f", estF600), fmt("%.1f", facF), "${fmt("%.1f", pctErr)}%", highlightLast = true)
+                        ComparisonValueRow("HFOV", "${fmt("%.1f", estHfov)}°", "${fmt("%.1f", facHfov)}°", "${fmt("%+.1f", estHfov - facHfov)}°")
+                        ComparisonValueRow("Pairs", "${pr.pairCount}", "—", "res=${fmt("%.3f", pr.meanAlgebraicResidual)}")
 
                         Text(
                             text = "Recovered SO(3) rotations: " + pr.rotationAnglesDeg.mapIndexed { i, deg ->
-                                "θ${i + 1}=${"%.1f".format(deg)}°"
+                                "θ${i + 1}=${fmt("%.1f", deg)}°"
                             }.joinToString("  •  "),
                             color = LabColors.Gyro,
                             fontSize = 11.sp,
@@ -1398,37 +1393,38 @@ private fun LiveZhangResultCard(
         } else if (zhang == null) {
             Text(
                 text = "Current views did not yield a positive-definite ω — make sure the plane tilts in distinct directions (not parallel) and corners are ordered TL → TR → BR → BL.",
-                color = LabColors.Danger,
+                color = LabColors.DangerText,
                 fontSize = 11.5.sp
             )
         } else {
             val estK = lm?.intrinsics ?: zhang.intrinsics
             val estDist = lm?.distortion ?: DistortionCoeffs.ZERO
-            val statusColor = if (zhang.isDegenerate) LabColors.Danger else LabColors.Success
+            val statusTextColor = if (zhang.isDegenerate) LabColors.DangerText else LabColors.Success
+            val statusBgColor = if (zhang.isDegenerate) LabColors.Danger else LabColors.Success
             Text(
                 text = if (zhang.isDegenerate) {
-                    "Warning: High κ(V) = ${"%.0f".format(zhang.iacConditionNumber)} — add a steeper tilted view!"
+                    "Warning: High κ(V) = ${fmt("%.0f", zhang.iacConditionNumber)} — add a steeper tilted view!"
                 } else {
-                    "Solved! κ(V) = ${"%.1f".format(zhang.iacConditionNumber)} • RMS ${"%.2f".format(zhang.rmsReprojectionPx)} → ${"%.2f".format(lm?.finalRmsPx ?: zhang.rmsReprojectionPx)} px"
+                    "Solved! κ(V) = ${fmt("%.1f", zhang.iacConditionNumber)} • RMS ${fmt("%.2f", zhang.rmsReprojectionPx)} → ${fmt("%.2f", lm?.finalRmsPx ?: zhang.rmsReprojectionPx)} px"
                 },
-                color = statusColor,
+                color = statusTextColor,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(statusColor.copy(alpha = 0.12f), RoundedCornerShape(8.dp))
+                    .background(statusBgColor.copy(alpha = 0.12f), RoundedCornerShape(8.dp))
                     .padding(horizontal = 8.dp, vertical = 5.dp)
             )
 
             ComparisonHeaderRow("Param", "Calibrated", "Factory K", "Diff")
-            ComparisonValueRow("fx (px)", "%.1f".format(estK.fx), "%.1f".format(factoryK.fx), "${"%+.1f".format((estK.fx - factoryK.fx) / factoryK.fx * 100.0)}%", highlightLast = true)
-            ComparisonValueRow("fy (px)", "%.1f".format(estK.fy), "%.1f".format(factoryK.fy), "${"%+.1f".format((estK.fy - factoryK.fy) / factoryK.fy * 100.0)}%")
-            ComparisonValueRow("cx (px)", "%.1f".format(estK.cx), "%.1f".format(factoryK.cx), "${"%+.1f".format(estK.cx - factoryK.cx)}")
-            ComparisonValueRow("cy (px)", "%.1f".format(estK.cy), "%.1f".format(factoryK.cy), "${"%+.1f".format(estK.cy - factoryK.cy)}")
-            ComparisonValueRow("HFOV", "${"%.1f".format(estK.hfovDeg())}°", "${"%.1f".format(factoryK.hfovDeg())}°", "${"%+.1f".format(estK.hfovDeg() - factoryK.hfovDeg())}°")
+            ComparisonValueRow("fx (px)", fmt("%.1f", estK.fx), fmt("%.1f", factoryK.fx), "${fmt("%+.1f", (estK.fx - factoryK.fx) / factoryK.fx * 100.0)}%", highlightLast = true)
+            ComparisonValueRow("fy (px)", fmt("%.1f", estK.fy), fmt("%.1f", factoryK.fy), "${fmt("%+.1f", (estK.fy - factoryK.fy) / factoryK.fy * 100.0)}%")
+            ComparisonValueRow("cx (px)", fmt("%.1f", estK.cx), fmt("%.1f", factoryK.cx), fmt("%+.1f", estK.cx - factoryK.cx))
+            ComparisonValueRow("cy (px)", fmt("%.1f", estK.cy), fmt("%.1f", factoryK.cy), fmt("%+.1f", estK.cy - factoryK.cy))
+            ComparisonValueRow("HFOV", "${fmt("%.1f", estK.hfovDeg())}°", "${fmt("%.1f", factoryK.hfovDeg())}°", "${fmt("%+.1f", estK.hfovDeg() - factoryK.hfovDeg())}°")
             if (showDistortion) {
-                ComparisonValueRow("k₁", "%.3f".format(estDist.k1), "%.3f".format(factoryDist.k1), "${"%+.3f".format(estDist.k1 - factoryDist.k1)}")
-                ComparisonValueRow("k₂", "%.3f".format(estDist.k2), "%.3f".format(factoryDist.k2), "${"%+.3f".format(estDist.k2 - factoryDist.k2)}")
+                ComparisonValueRow("k₁", fmt("%.3f", estDist.k1), fmt("%.3f", factoryDist.k1), fmt("%+.3f", estDist.k1 - factoryDist.k1))
+                ComparisonValueRow("k₂", fmt("%.3f", estDist.k2), fmt("%.3f", factoryDist.k2), fmt("%+.3f", estDist.k2 - factoryDist.k2))
             }
         }
 
@@ -1449,10 +1445,10 @@ private fun ComparisonHeaderRow(c0: String, c1: String, c2: String, c3: String) 
             .padding(horizontal = 8.dp, vertical = 5.dp),
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(c0, color = LabColors.TextSecondary, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1.0f))
-        Text(c1, color = LabColors.Accent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1.0f))
-        Text(c2, color = LabColors.Accel, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1.0f))
-        Text(c3, color = LabColors.Success, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1.0f))
+        Text(c0, color = LabColors.TextSecondary, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1.0f))
+        Text(c1, color = LabColors.Accent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1.0f))
+        Text(c2, color = LabColors.Accel, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1.0f))
+        Text(c3, color = LabColors.Success, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1.0f))
     }
 }
 
@@ -1464,15 +1460,17 @@ private fun ComparisonValueRow(c0: String, c1: String, c2: String, c3: String, h
             .padding(horizontal = 8.dp, vertical = 2.dp),
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(c0, color = LabColors.TextSecondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1.0f))
-        Text(c1, color = LabColors.TextPrimary, fontSize = 11.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1.0f))
-        Text(c2, color = LabColors.TextPrimary, fontSize = 11.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1.0f))
+        Text(c0, color = LabColors.TextSecondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1.0f))
+        Text(c1, color = LabColors.TextPrimary, fontSize = 11.sp, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1.0f))
+        Text(c2, color = LabColors.TextPrimary, fontSize = 11.sp, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1.0f))
         Text(
             text = c3,
             color = if (highlightLast) LabColors.Success else LabColors.TextPrimary,
             fontSize = 11.sp,
             fontFamily = FontFamily.Monospace,
             fontWeight = if (highlightLast) FontWeight.Bold else FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1.0f)
         )
     }

@@ -14,7 +14,8 @@ data class PnPResult(
     val inlierCount: Int,
     val costHistory: List<Double>,
     val iterations: Int,
-    val usedHuber: Boolean
+    val usedHuber: Boolean,
+    val rmsHistory: List<Double> = costHistory
 )
 
 /**
@@ -205,6 +206,8 @@ object VisualInertial {
         val useHuber = huberDeltaPx > 0.0
         var pose = initialPoseCW
 
+        val inlierThreshPx = if (useHuber) huberDeltaPx else 3.0
+
         fun evalCostAndRms(p: SE3): Triple<Double, Double, Int> {
             var cost = 0.0
             var sqSum = 0.0
@@ -212,14 +215,14 @@ object VisualInertial {
             for (i in worldPoints.indices) {
                 val pc = p * worldPoints[i]
                 if (pc.z <= 1e-4) return Triple(Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY, 0)
-                val uHat = k.fx * (pc.x / pc.z) + k.cx
+                val uHat = k.fx * (pc.x / pc.z) + k.skew * (pc.y / pc.z) + k.cx
                 val vHat = k.fy * (pc.y / pc.z) + k.cy
                 val rx = uHat - idealPixels[i].x
                 val ry = vHat - idealPixels[i].y
                 val e2 = rx * rx + ry * ry
                 val e = sqrt(e2)
                 sqSum += e2
-                if (e <= max(huberDeltaPx, 3.0)) inliers++
+                if (e <= inlierThreshPx) inliers++
                 cost += if (useHuber && e > huberDeltaPx) {
                     huberDeltaPx * (e - 0.5 * huberDeltaPx)
                 } else {
@@ -231,7 +234,9 @@ object VisualInertial {
 
         var (curCost, initialRms, curInliers) = evalCostAndRms(pose)
         val costHistory = ArrayList<Double>(maxIterations + 1)
-        costHistory.add(initialRms)
+        val rmsHistory = ArrayList<Double>(maxIterations + 1)
+        costHistory.add(curCost)
+        rmsHistory.add(initialRms)
 
         var mu = 1e-3
         var itersDone = 0
@@ -252,7 +257,7 @@ object VisualInertial {
                 val x = pc.x
                 val y = pc.y
 
-                val uHat = k.fx * x * invZ + k.cx
+                val uHat = k.fx * x * invZ + k.skew * y * invZ + k.cx
                 val vHat = k.fy * y * invZ + k.cy
                 val rx = uHat - idealPixels[i].x
                 val ry = vHat - idealPixels[i].y
@@ -261,11 +266,11 @@ object VisualInertial {
 
                 // Exact 2x6 Lie-algebra Jacobian d(u,v) / d[d_rho; d_phi]
                 j0[0] = k.fx * invZ
-                j0[1] = 0.0
-                j0[2] = -k.fx * x * invZ2
-                j0[3] = -k.fx * x * y * invZ2
-                j0[4] = k.fx + k.fx * x * x * invZ2
-                j0[5] = -k.fx * y * invZ
+                j0[1] = k.skew * invZ
+                j0[2] = -(k.fx * x + k.skew * y) * invZ2
+                j0[3] = -k.fx * x * y * invZ2 - k.skew * (1.0 + y * y * invZ2)
+                j0[4] = k.fx + k.fx * x * x * invZ2 + k.skew * x * y * invZ2
+                j0[5] = (-k.fx * y + k.skew * x) * invZ
 
                 j1[0] = 0.0
                 j1[1] = k.fy * invZ
@@ -303,7 +308,8 @@ object VisualInertial {
                     pose = candPose
                     curCost = candCost
                     curInliers = candInliers
-                    costHistory.add(candRms)
+                    costHistory.add(candCost)
+                    rmsHistory.add(candRms)
                     stepNorm = twist.norm()
                     mu = max(mu * 0.3, 1e-9)
                     accepted = true
@@ -323,21 +329,24 @@ object VisualInertial {
             inlierCount = finalInliers,
             costHistory = costHistory,
             iterations = itersDone,
-            usedHuber = useHuber
+            usedHuber = useHuber,
+            rmsHistory = rmsHistory
         )
     }
 
     /**
      * Hand-Eye Camera-IMU Extrinsic Rotation Calibration:
      * Given synchronized relative rotations (DeltaR_C, DeltaR_B) satisfying
-     *   DeltaR_C * R_CB = R_CB * DeltaR_B   <=>   log(DeltaR_C) = R_CB * log(DeltaR_B),
+     *   DeltaR_C * R_CB = R_CB * DeltaR_B   <=>   Log(DeltaR_C) = R_CB * Log(DeltaR_B),
      * solves for the exact rotation R_CB in SO(3) via Wahba's SVD projection (Chapter 4!).
      */
     fun calibrateCameraImuRotation(
         pairsCamAndBody: List<Pair<SO3, SO3>>
     ): HandEyeRotationResult? {
         val valid = pairsCamAndBody.filter { (rc, rb) ->
-            rc.log().norm() > 0.03 && rb.log().norm() > 0.03
+            val nc = rc.log().norm()
+            val nb = rb.log().norm()
+            nc > 0.03 && nb > 0.03 && nc < PI - 0.1 && nb < PI - 0.1
         }
         if (valid.size < 2) return null
 

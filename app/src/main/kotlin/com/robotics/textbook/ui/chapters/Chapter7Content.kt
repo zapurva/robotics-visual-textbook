@@ -125,10 +125,10 @@ If two lines are parallel in Euclidean 2D, their intersection simply has third c
         ),
         TextbookBlock.Equation(
             latex = """H_{\text{plane}} \sim K \begin{bmatrix} \mathbf{r}_1 & \mathbf{r}_2 & \mathbf{t}_{CW} \end{bmatrix}, \qquad H_{\text{rot}} \sim K\,R_{21}\,K^{-1}""",
-            caption = "Left: world-plane-to-image homography (Z_W = 0 drops column r₃). Right: pure-rotation homography between two views (conjugate to R₂₁ in PGL(3))."
+            caption = """Left: world-plane-to-image homography (\(Z_W = 0\) drops column \(\mathbf{r}_3\)). Right: pure-rotation homography between two views (conjugate to \(R_{21}\) in \(\mathrm{PGL}(3)\))."""
         ),
         TextbookBlock.Derivation(
-            title = "Deriving Both H_plane and H_rot from the Pinhole Equation",
+            title = """Deriving Both \(H_{\text{plane}}\) and \(H_{\text{rot}}\) from the Pinhole Equation""",
             steps = listOf(
                 DerivationStep(
                     prose = """**Case 1 (Planar Scene):** Set \(Z_W = 0\) in the pinhole projection equation \(\lambda\tilde{\mathbf{u}} = K[R_{CW}\mid\mathbf{t}_{CW}][X_W, Y_W, Z_W, 1]^\top\). The third rotation column \(\mathbf{r}_3\) multiplies zero and disappears:""",
@@ -173,7 +173,7 @@ Using the cross-product trick \(\tilde{\mathbf{x}}_i' \times (H\tilde{\mathbf{x}
         ),
 
         // 7.4
-        TextbookBlock.Heading("7.4", "Recovering 6-DOF Pose T_CW ∈ SE(3) from a Calibrated Homography"),
+        TextbookBlock.Heading("7.4", """Recovering 6-DOF Pose \(T_{CW} \in SE(3)\) from a Calibrated Homography"""),
         TextbookBlock.Prose(
             """Here is where Track 1's Lie theory (\(SO(3)\)) and Track 2's projective geometry click together! Suppose we know our camera's intrinsic matrix \(K\) (from Chapter 6) and compute the planar homography \(H_{\text{plane}}\) mapping a flat rectangle of known aspect ratio on \(Z_W = 0\) into the image (so its inverse \(H_{\text{rect}} = H_{\text{plane}}^{-1}\) rectifies oblique photo pixels back to the fronto-parallel plane). Can we recover the **full 6-DOF 3D pose** \(T_{CW} = [R_{CW}\mid\mathbf{t}_{CW}] \in SE(3)\)? Yes—in closed form!"""
         ),

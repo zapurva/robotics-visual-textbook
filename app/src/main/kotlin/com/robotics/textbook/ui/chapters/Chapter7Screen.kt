@@ -1,17 +1,12 @@
 package com.robotics.textbook.ui.chapters
 
-import android.Manifest
-import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
 import android.view.TextureView
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,11 +14,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -43,6 +40,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,17 +55,22 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.robotics.textbook.camera.Camera2Controller
+import com.robotics.textbook.camera.CameraPermissionPromptCard
+import com.robotics.textbook.camera.CameraPermissionState
+import com.robotics.textbook.camera.rememberCameraPermissionState
 import com.robotics.textbook.math.CameraIntrinsics
 import com.robotics.textbook.math.HomographySolver
 import com.robotics.textbook.math.Mat3
@@ -78,9 +81,11 @@ import com.robotics.textbook.ui.components.ChapterLabShell
 import com.robotics.textbook.ui.components.LatexFormulaCard
 import com.robotics.textbook.ui.theme.LabColors
 import com.robotics.textbook.ui.theme.LabIcons
+import com.robotics.textbook.ui.theme.fmt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.PI
 import kotlin.math.abs
@@ -115,25 +120,18 @@ private val DEFAULT_SANDBOX_CORNERS = listOf(
 @Composable
 fun Chapter7Screen(onBack: () -> Unit) {
     val context = LocalContext.current
+    val labVm: Chapter7LabViewModel = viewModel()
 
-    var activeTab by remember { mutableStateOf(Chapter7Tab.READ) }
+    var activeTab by rememberSaveable { mutableStateOf(Chapter7Tab.READ) }
 
     // --- Tab 2: Projective Sandbox State ---
     var sandboxCorners by remember { mutableStateOf(DEFAULT_SANDBOX_CORNERS) }
-    var showArCube by remember { mutableStateOf(true) }
-    var showVanishing by remember { mutableStateOf(true) }
+    var showArCube by rememberSaveable { mutableStateOf(true) }
+    var showVanishing by rememberSaveable { mutableStateOf(true) }
 
     // --- Tab 3: Camera2 Rectify & AR State ---
     val cameraController = remember { Camera2Controller(context) }
-    var hasCameraPerm by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
-                PackageManager.PERMISSION_GRANTED
-        )
-    }
-    val permissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted -> hasCameraPerm = granted }
+    val cameraPermState = rememberCameraPermissionState()
 
     val subtitle = when (activeTab) {
         Chapter7Tab.READ -> "Track 2 • Projective Plane P² & Normalized DLT"
@@ -176,9 +174,9 @@ fun Chapter7Screen(onBack: () -> Unit) {
             )
 
             Chapter7Tab.RECTIFY_AR -> RectifyAndArCameraLab(
+                vm = labVm,
                 controller = cameraController,
-                hasPermission = hasCameraPerm,
-                onRequestPermission = { permissionLauncher.launch(Manifest.permission.CAMERA) }
+                permissionState = cameraPermState
             )
 
             Chapter7Tab.READ -> Unit
@@ -395,9 +393,9 @@ private fun ProjectiveSandboxView(
         ) {
             // Projective Invariant vs Euclidean Ratio
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                StatCell7("Cross-Ratio CR", "%.4f".format(crVal), LabColors.Success)
-                StatCell7("Length |AB|/|BC|", "%.3f".format(lenRatio), LabColors.Accel)
-                StatCell7("RMS Err", "${"%.2f".format(normRes?.rmsReprojectionError ?: 0.0)} px", LabColors.Gyro)
+                StatCell7("Cross-Ratio CR", fmt("%.4f", crVal), LabColors.Success)
+                StatCell7("Length |AB|/|BC|", fmt("%.3f", lenRatio), LabColors.Accel)
+                StatCell7("RMS Err", "${fmt("%.2f", normRes?.rmsReprojectionError ?: 0.0)} px", LabColors.Gyro)
             }
 
             // Hartley Normalization Conditioning Proof
@@ -411,19 +409,19 @@ private fun ProjectiveSandboxView(
             ) {
                 Text("DLT Numerical Conditioning κ(A) = σ₁ / σ₈", color = LabColors.Accent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    text = "Hartley Normalized κ = ${"%.1f".format(normRes?.conditionNumber ?: 0.0)}  (well-conditioned!)",
+                    text = "Hartley Normalized κ = ${fmt("%.1f", normRes?.conditionNumber ?: 0.0)}  (well-conditioned!)",
                     color = LabColors.Success, fontSize = 11.sp, fontFamily = FontFamily.Monospace
                 )
                 Text(
-                    text = "Raw Unnormalized κ   = ${"%.2e".format(rawRes?.conditionNumber ?: 0.0)}  (ill-conditioned!)",
-                    color = LabColors.Danger, fontSize = 11.sp, fontFamily = FontFamily.Monospace
+                    text = "Raw Unnormalized κ   = ${fmt("%.2e", rawRes?.conditionNumber ?: 0.0)}  (ill-conditioned!)",
+                    color = LabColors.DangerText, fontSize = 11.sp, fontFamily = FontFamily.Monospace
                 )
                 if (normRes != null) {
                     val m = normRes.h
                     Text(
-                        text = "H = [${"%.2f".format(m.m00)}, ${"%.2f".format(m.m01)}, ${"%.1f".format(m.m02)};  " +
-                            "${"%.2f".format(m.m10)}, ${"%.2f".format(m.m11)}, ${"%.1f".format(m.m12)};  " +
-                            "${"%.4f".format(m.m20)}, ${"%.4f".format(m.m21)}, 1.00]",
+                        text = "H = [${fmt("%.2f", m.m00)}, ${fmt("%.2f", m.m01)}, ${fmt("%.1f", m.m02)};  " +
+                            "${fmt("%.2f", m.m10)}, ${fmt("%.2f", m.m11)}, ${fmt("%.1f", m.m12)};  " +
+                            "${fmt("%.4f", m.m20)}, ${fmt("%.4f", m.m21)}, 1.00]",
                         color = LabColors.TextSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace
                     )
                 }
@@ -431,7 +429,7 @@ private fun ProjectiveSandboxView(
 
             // Switches
             ToggleRow7("Project 3D AR Cube (K⁻¹H → SE(3))", showArCube, LabColors.Accel, onToggleArCube)
-            ToggleRow7("Show Vanishing Points & Horizon l_∞", showVanishing, LabColors.AxisX, onToggleVanishing)
+            ToggleRow7("Show Vanishing Points & Horizon l∞", showVanishing, LabColors.AxisX, onToggleVanishing)
 
             OutlinedButton(onClick = onReset, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp)) {
                 Text("Reset Perspective Quad", fontSize = 12.sp, color = LabColors.Accent)
@@ -443,10 +441,11 @@ private fun ProjectiveSandboxView(
 
 @Composable
 private fun RectifyAndArCameraLab(
+    vm: Chapter7LabViewModel,
     controller: Camera2Controller,
-    hasPermission: Boolean,
-    onRequestPermission: () -> Unit
+    permissionState: CameraPermissionState
 ) {
+    val hasPermission = permissionState.hasPermission
     val lifecycleOwner = LocalLifecycleOwner.current
     LaunchedEffect(controller) {
         controller.ensureProfileLoaded()
@@ -459,17 +458,15 @@ private fun RectifyAndArCameraLab(
     var textureViewRef by remember { mutableStateOf<TextureView?>(null) }
     var surfaceTexRef by remember { mutableStateOf<SurfaceTexture?>(null) }
 
-    var frozenBitmap by remember { mutableStateOf<Bitmap?>(null) }
-    var rectifiedBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var frozenBitmap by vm.frozenBitmapState
+    var rectifiedBitmap by vm.rectifiedBitmapState
     val frozenImageBitmap = remember(frozenBitmap) { frozenBitmap?.asImageBitmap() }
     val rectifiedImageBitmap = remember(rectifiedBitmap) { rectifiedBitmap?.asImageBitmap() }
-    var rectifyMode by remember { mutableStateOf(RectifyMode.AR_OVERLAY) }
-    var aspect by remember { mutableStateOf(PlaneAspect.A4) }
+    var rectifyMode by rememberSaveable { mutableStateOf(RectifyMode.AR_OVERLAY) }
+    var aspect by rememberSaveable { mutableStateOf(PlaneAspect.A4) }
 
     // 4 draggable corner handles in normalized [0..1] frozen-photo coordinates
-    var photoCorners by remember {
-        mutableStateOf(listOf(Vec2(0.24, 0.25), Vec2(0.76, 0.25), Vec2(0.82, 0.75), Vec2(0.18, 0.75)))
-    }
+    var photoCorners by vm.photoCornersState
     var activeHandle by remember { mutableIntStateOf(-1) }
 
     // Run camera only while live (not frozen)
@@ -511,15 +508,19 @@ private fun RectifyAndArCameraLab(
         hRes?.let { HomographySolver.decomposePlanarPose(it.h, kBmp) }
     }
 
-    // Recompute bilinear-rectified scan off the main thread whenever switching to RECTIFIED mode or moving corners
+    // Recompute bilinear-rectified scan off the main thread in viewModelScope whenever switching to RECTIFIED mode or moving corners
     LaunchedEffect(frozenBitmap, hRes, rectifyMode, aspect) {
         val src = frozenBitmap
         val hMat = hRes?.h
         if (src != null && hMat != null && rectifyMode == RectifyMode.RECTIFIED) {
-            rectifiedBitmap = withContext(Dispatchers.Default) {
-                val outW = 480
-                val outH = (outW * (aspect.heightUnits / aspect.widthUnits)).toInt().coerceIn(280, 680)
-                warpPlanarRectify(src, hMat, aspect.widthUnits, aspect.heightUnits, outW, outH)
+            vm.rectifyJob?.cancel()
+            vm.rectifyJob = vm.viewModelScope.launch {
+                val warped = withContext(Dispatchers.Default) {
+                    val outW = 480
+                    val outH = (outW * (aspect.heightUnits / aspect.widthUnits)).toInt().coerceIn(280, 680)
+                    warpPlanarRectify(src, hMat, aspect.widthUnits, aspect.heightUnits, outW, outH)
+                }
+                rectifiedBitmap = warped
             }
         }
     }
@@ -532,28 +533,10 @@ private fun RectifyAndArCameraLab(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         if (!hasPermission) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(LabColors.Surface, RoundedCornerShape(16.dp))
-                    .border(1.dp, LabColors.Border, RoundedCornerShape(16.dp))
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text("Camera2 Permission Needed", color = LabColors.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                Text(
-                    text = "Grant camera access to capture a tilted book, A4 page, or poster, rectify it into a bird's-eye scan via H⁻¹, and overlay a 3D AR cube via K⁻¹H → SE(3).",
-                    color = LabColors.TextSecondary, fontSize = 13.sp, lineHeight = 19.sp
-                )
-                Button(
-                    onClick = onRequestPermission,
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = LabColors.Accent, contentColor = LabColors.Background)
-                ) {
-                    Text("Enable Camera2", fontWeight = FontWeight.Bold)
-                }
-            }
+            CameraPermissionPromptCard(
+                description = "Grant camera access to capture a tilted book, A4 page, or poster, rectify it into a bird's-eye scan via H⁻¹, and overlay a 3D AR cube via K⁻¹H → SE(3).",
+                permissionState = permissionState
+            )
         } else if (frozenBitmap == null) {
             // LIVE CAMERA CAPTURE VIEW
             Box(
@@ -634,9 +617,10 @@ private fun RectifyAndArCameraLab(
                     Box(
                         modifier = Modifier
                             .weight(1f)
+                            .defaultMinSize(minHeight = 44.dp)
                             .clip(RoundedCornerShape(7.dp))
                             .background(if (sel) LabColors.Accent else Color.Transparent)
-                            .clickable { rectifyMode = m }
+                            .selectable(selected = sel, role = Role.Tab, onClick = { rectifyMode = m })
                             .padding(vertical = 8.dp),
                         contentAlignment = Alignment.Center
                     ) {
@@ -782,11 +766,12 @@ private fun RectifyAndArCameraLab(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
+                                .defaultMinSize(minHeight = 44.dp)
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(if (sel) LabColors.Accent.copy(alpha = 0.2f) else LabColors.Background)
                                 .border(1.dp, if (sel) LabColors.Accent else LabColors.Border, RoundedCornerShape(8.dp))
-                                .clickable { aspect = a }
-                                .padding(vertical = 7.dp),
+                                .selectable(selected = sel, role = Role.Tab, onClick = { aspect = a })
+                                .padding(vertical = 8.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(a.label, color = if (sel) LabColors.Accent else LabColors.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
@@ -799,9 +784,9 @@ private fun RectifyAndArCameraLab(
                     val normalZ = abs(pose.rotation.matrix.col2().z).coerceIn(0.0, 1.0)
                     val tiltDeg = acos(normalZ) * 180.0 / PI
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        StatCell7("Cam Dist ‖t‖", "${"%.2f".format(distUnits)} W", LabColors.Gyro)
-                        StatCell7("Plane Tilt", "${"%.1f".format(tiltDeg)}°", LabColors.Accel)
-                        StatCell7("Hartley κ", "${"%.1f".format(hRes?.conditionNumber ?: 0.0)}", LabColors.Success)
+                        StatCell7("Cam Dist ‖t‖", "${fmt("%.2f", distUnits)} W", LabColors.Gyro)
+                        StatCell7("Plane Tilt", "${fmt("%.1f", tiltDeg)}°", LabColors.Accel)
+                        StatCell7("Hartley κ", fmt("%.1f", hRes?.conditionNumber ?: 0.0), LabColors.Success)
                     }
                 }
 

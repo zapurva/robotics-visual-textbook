@@ -81,15 +81,15 @@ private val SCHUR_HESSIAN_SVG = """
 val CHAPTER_8_TEXTBOOK = TextbookChapter(
     number = 8,
     title = "Camera Calibration (Zhang's Method & Self-Calibration)",
-    subtitle = "How to recover a camera's metric intrinsics K and nonlinear lens distortion (k₁, k₂) from multiple planar views via the Image of the Absolute Conic ω = K⁻ᵀK⁻¹—plus Schur-complement Levenberg–Marquardt on SE(3) and targetless pure-rotation self-calibration.",
-    prerequisites = "Chapter 6 (pinhole K, Brown–Conrady distortion, SE(3)), Chapter 7 (planar homographies H, Hartley DLT), and SO(3) exponential maps from Chapter 2.",
+    subtitle = """How to recover a camera's metric intrinsics \(K\) and nonlinear lens distortion \((k_1, k_2)\) from multiple planar views via the Image of the Absolute Conic \(\omega = K^{-\top}K^{-1}\)—plus Schur-complement Levenberg–Marquardt on \(SO(3)\times\mathbb{R}^3\) and targetless pure-rotation self-calibration.""",
+    prerequisites = """Chapter 6 (pinhole \(K\), Brown–Conrady distortion, \(SE(3)\)), Chapter 7 (planar homographies \(H\), Hartley DLT), and \(SO(3)\) exponential maps from Chapter 2.""",
     notation = listOf(
         NotationItem("""\omega = K^{-\top}K^{-1}""", """**Image of the Absolute Conic (IAC)**: symmetric positive-definite \(3\times 3\) conic encoding all metric ray angles in pixel space."""),
         NotationItem("""\omega^* = \omega^{-1} = K K^\top""", """**Dual Image of the Absolute Conic (DIAC)**—key invariant under pure camera rotations \(H_\infty = K R K^{-1}\)."""),
         NotationItem("""\mathbf{b} \in \mathbb{R}^6""", """Vectorized upper triangle \([B_{11}, B_{12}, B_{22}, B_{13}, B_{23}, B_{33}]^\top\) of \(\omega\) (5-vector when skew \(\gamma = 0\))."""),
-        NotationItem("""V \in \mathbb{R}^{2M\times 6}""", """Stacked linear IAC constraint matrix from \(M\) planar homographies \(H_1, \dots, H_M\)."""),
-        NotationItem("""\delta\boldsymbol{\phi}_i \in \mathbb{R}^3""", """Left-tangent \(\mathfrak{so}(3)\) rotation update \(R_i \leftarrow \mathrm{Exp}(\delta\boldsymbol{\phi}_i)\,R_i = \exp([\delta\boldsymbol{\phi}_i]_\times) R_i\) in nonlinear LM."""),
-        NotationItem("""S = U - \sum_i W_i V_i^{-1} W_i^\top""", """**Schur complement** eliminating the \(6M\) pose variables to yield a tiny \(6\times 6\) intrinsics update.""")
+        NotationItem("""V_{\text{IAC}} \in \mathbb{R}^{2M\times 6}""", """Stacked linear IAC constraint matrix from \(M\) planar homographies \(H_1, \dots, H_M\) (distinct from the Schur pose Hessian blocks \(V_i\))."""),
+        NotationItem("""\delta\boldsymbol{\phi}_i \in \mathbb{R}^3""", """Left-tangent \(\mathfrak{so}(3)\) rotation update \(R_i \leftarrow \mathrm{Exp}(\delta\boldsymbol{\phi}_i)\,R_i = \exp([\delta\boldsymbol{\phi}_i]_\times) R_i\) paired with \(\mathbf{t}_i \leftarrow \mathbf{t}_i + \delta\mathbf{t}_i\) on \(SO(3)\times\mathbb{R}^3\)."""),
+        NotationItem("""S = U - \sum_i W_i V_i^{-1} W_i^\top""", """**Schur complement** eliminating the \(6M\) pose variables (\(V_i\) = per-view \(6\times 6\) pose Hessian) to yield a tiny \(6\times 6\) intrinsics update.""")
     ),
     blocks = listOf(
         // 8.1
@@ -109,11 +109,11 @@ Recall from Chapter 7 that a plane \(Z_W = 0\) maps to pixels via \(H = [\mathbf
         ),
         TextbookBlock.Equation(
             latex = """\mathbf{h}_1^\top \underbrace{(K^{-\top} K^{-1})}_{\omega} \mathbf{h}_2 = 0, \qquad \mathbf{h}_1^\top \omega \mathbf{h}_1 - \mathbf{h}_2^\top \omega \mathbf{h}_2 = 0""",
-            caption = "Zhang's two fundamental linear constraints on the Image of the Absolute Conic (IAC) ω per planar view."
+            caption = """Zhang's two fundamental linear constraints on the Image of the Absolute Conic (IAC) \(\omega\) per planar view."""
         ),
         TextbookBlock.Diagram(
             svg = ZHANG_IAC_SVG,
-            caption = "Each tilted planar view contributes 2 linear constraints on the symmetric 3×3 matrix ω = K⁻ᵀK⁻¹. With M ≥ 3 non-parallel orientations, ω is uniquely determined up to scale."
+            caption = """Each tilted planar view contributes 2 linear constraints on the symmetric \(3\times 3\) matrix \(\omega = K^{-\top}K^{-1}\). With \(M \ge 3\) non-parallel orientations, \(\omega\) is uniquely determined up to scale."""
         ),
         TextbookBlock.Callout(
             kind = CalloutKind.INTUITION,
@@ -121,22 +121,22 @@ Recall from Chapter 7 that a plane \(Z_W = 0\) maps to pixels via \(H = [\mathbf
             body = """Every Euclidean plane intersects the plane at infinity along a pair of complex conjugate **circular points** \(\mathbf{I}, \mathbf{J} = [1, \pm i, 0]^\top\) that stay invariant under all rigid motions. Mapping them into the image gives \(H[1, \pm i, 0]^\top = \mathbf{h}_1 \pm i\mathbf{h}_2\), which must lie on the **Image of the Absolute Conic** \(\omega\): \((\mathbf{h}_1 + i\mathbf{h}_2)^\top \omega (\mathbf{h}_1 + i\mathbf{h}_2) = 0\). Separating real and imaginary parts yields Zhang's exact two equations!"""
         ),
         TextbookBlock.Derivation(
-            title = "Derive Zhang's Linear System Vb = 0, Pre-Normalization & Closed-Form K",
+            title = """Derive Zhang's Linear System \(V_{\text{IAC}}\mathbf{b} = \mathbf{0}\), Pre-Normalization & Closed-Form \(K\)""",
             steps = listOf(
                 DerivationStep(
                     prose = """**1. Vectorize the symmetric IAC \(\omega\) into \(\mathbf{b} \in \mathbb{R}^6\):** Because \(\omega = \omega^\top\) has 6 unique entries (5 when pixel skew \(\gamma = 0 \iff B_{12} = 0\)), any bilinear form \(\mathbf{h}_p^\top \omega \mathbf{h}_q\) is linear in \(\mathbf{b} = [B_{11}, B_{12}, B_{22}, B_{13}, B_{23}, B_{33}]^\top\):""",
                     equationLatex = """\mathbf{h}_p^\top \omega \mathbf{h}_q = \mathbf{v}_{pq}^\top \mathbf{b}, \quad \mathbf{v}_{pq} = \begin{bmatrix} h_{1p}h_{1q} \\ h_{1p}h_{2q}+h_{2p}h_{1q} \\ h_{2p}h_{2q} \\ h_{3p}h_{1q}+h_{1p}h_{3q} \\ h_{3p}h_{2q}+h_{2p}h_{3q} \\ h_{3p}h_{3q} \end{bmatrix}"""
                 ),
                 DerivationStep(
-                    prose = """**2. Pre-normalize pixel coordinates & stack \(M\) views:** Raw pixel homographies mix \(O(10^3)\) and \(O(1)\) entries. Applying a centering/scaling similarity \(S\) with \(s = (W+H)/2\) so \(\tilde{H}_i = S H_i\) keeps all entries \(O(1)\). Stack 2 jointly normalized rows per view and take the smallest right singular vector of \(V\) via direct thin SVD:""",
-                    equationLatex = """\begin{bmatrix} \mathbf{v}_{12}(\tilde{H}_i)^\top \\ \mathbf{v}_{11}(\tilde{H}_i)^\top - \mathbf{v}_{22}(\tilde{H}_i)^\top \end{bmatrix} \tilde{\mathbf{b}} = \mathbf{0}, \qquad K = S^{-1}\tilde{K}"""
+                    prose = """**2. Pre-normalize pixel coordinates & stack \(M\) views:** Raw pixel homographies mix \(O(10^3)\) and \(O(1)\) entries. Applying a centering/scaling similarity \(S_{\text{norm}}\) with scale \((W+H)/2\) so \(\tilde{H}_i = S_{\text{norm}} H_i\) keeps all entries \(O(1)\). Stack 2 jointly normalized rows per view into \(V_{\text{IAC}}\) and take its smallest right singular vector via direct thin SVD:""",
+                    equationLatex = """\begin{bmatrix} \mathbf{v}_{12}(\tilde{H}_i)^\top \\ \mathbf{v}_{11}(\tilde{H}_i)^\top - \mathbf{v}_{22}(\tilde{H}_i)^\top \end{bmatrix} \tilde{\mathbf{b}} = \mathbf{0}, \qquad K = S_{\text{norm}}^{-1}\tilde{K}"""
                 ),
                 DerivationStep(
                     prose = """**3. Extract \((f_x, f_y, \gamma, c_x, c_y)\) in closed form (Zhang Appendix B):** Flip the sign of \(\tilde{\mathbf{b}}\) if \(B_{11} < 0\) so \(\omega \succ 0\). Equivalent to Cholesky factorization of \(\omega = \lambda K^{-\top}K^{-1}\):""",
                     equationLatex = """v_0 = \frac{B_{12}B_{13} - B_{11}B_{23}}{B_{11}B_{22}-B_{12}^2}, \quad \lambda = B_{33} - \frac{B_{13}^2 + v_0(B_{12}B_{13}-B_{11}B_{23})}{B_{11}}"""
                 ),
                 DerivationStep(
-                    prose = """**4. Un-normalize \(K\) and initialize poses \(T_i \in SE(3)\):** Read off normalized intrinsics below, map back via \(K = S^{-1}\tilde{K}\), and recover every view's extrinsic pose via Chapter 7's `decomposePlanarPose(H_i, K)`:""",
+                    prose = """**4. Un-normalize \(K\) and initialize poses \(T_i \in SE(3)\):** Read off normalized intrinsics below, map back via \(K = S_{\text{norm}}^{-1}\tilde{K}\), and recover every view's extrinsic pose from \((H_i, K)\) via Chapter 7's `decomposePlanarPose`:""",
                     equationLatex = """\alpha = \sqrt{\frac{\lambda}{B_{11}}}, \quad \beta = \sqrt{\frac{\lambda B_{11}}{B_{11}B_{22}-B_{12}^2}}, \quad \gamma = -\frac{B_{12}\alpha^2\beta}{\lambda}, \quad u_0 = \frac{\gamma v_0}{\beta} - \frac{B_{13}\alpha^2}{\lambda}"""
                 )
             )
@@ -145,7 +145,7 @@ Recall from Chapter 7 that a plane \(Z_W = 0\) maps to pixels via \(H = [\mathbf
         // 8.3
         TextbookBlock.Heading("8.3", "Degeneracies & Checkerboards vs. Plain Rectangles"),
         TextbookBlock.Prose(
-            """**Degenerate Motion (Parallel Planes):** What happens if you take 5 photos of a poster on a wall while translating your phone left, right, or closer—keeping the camera parallel to the wall? Because \(R_1 = R_2 = \dots = R_M\), every view's columns \(\mathbf{h}_{i1}, \mathbf{h}_{i2}\) are scalar multiples of View 1's columns! Every new photo repeats the exact same two equations on \(\omega\), causing the second-smallest singular value of \(V\) to collapse toward zero (rank deficiency \(\ge 2\)). You **must** vary the plane's 3D tilt (yaw & pitch) across views.
+            """**Degenerate Motion (Parallel Planes):** What happens if you take 5 photos of a poster on a wall while translating your phone left, right, or closer—keeping the camera parallel to the wall? Because \(R_1 = R_2 = \dots = R_M\), every view's columns \(\mathbf{h}_{i1}, \mathbf{h}_{i2}\) are scalar multiples of View 1's columns! Every new photo repeats the exact same two equations on \(\omega\), causing the second-smallest singular value of \(V_{\text{IAC}}\) to collapse toward zero (rank deficiency \(\ge 2\)). You **must** vary the plane's 3D tilt (yaw & pitch) across views.
 
 **4 Corners vs. Interior Checkerboard Grid:** Zhang's closed-form constraints only depend on \(H_i\), so even **4 corners of a book or A4 page** (with known aspect ratio) suffice to recover \(K\) linearly across 3–5 tilted views! However, 4 corners have zero per-view redundancy (8 measurements for 8 homography DOFs), so radial distortion \((k_1, k_2)\) bends the corners into a slightly biased homography without leaving detectable interior residuals. A **checkerboard** (20–35 sub-pixel interior saddle corners) exposes line bowing across the whole sensor, making nonlinear estimation of \((k_1, k_2)\) sharply observable."""
         ),
@@ -159,25 +159,25 @@ Recall from Chapter 7 that a plane \(Z_W = 0\) maps to pixels via \(H = [\mathbf
         ),
 
         // 8.4
-        TextbookBlock.Heading("8.4", "Nonlinear Refinement: Schur-Complement Levenberg–Marquardt on SE(3)"),
+        TextbookBlock.Heading("8.4", """Nonlinear Refinement: Schur-Complement Levenberg–Marquardt on \(SO(3)\times\mathbb{R}^3\)"""),
         TextbookBlock.Prose(
             """Zhang's closed-form solution minimizes an *algebraic* distance on \(\omega\) and assumes zero lens distortion (\(k_1 = k_2 = 0\)). Under real wide-angle phone lenses, radial barrel distortion shifts outer corners by 5–20 pixels, biasing closed-form \(K\).
 
 To reach Maximum-Likelihood accuracy, we refine intrinsics \(\mathbf{k} = [f_x, f_y, c_x, c_y, k_1, k_2]^\top\) jointly with all \(M\) plane poses \(\{R_i, \mathbf{t}_i\}_{i=1}^M\) by minimizing true pixel reprojection error:"""
         ),
         TextbookBlock.Equation(
-            latex = """\min_{\mathbf{k},\, \{R_i \in SO(3),\, \mathbf{t}_i\}} \sum_{i=1}^M \sum_{j=1}^N \left\| \pi\!\left(R_i \mathbf{P}_j + \mathbf{t}_i;\, K, k_1, k_2\right) - \mathbf{u}_{ij} \right\|_2^2""",
+            latex = """\min_{\mathbf{k},\, \{R_i \in SO(3),\, \mathbf{t}_i \in \mathbb{R}^3\}} \sum_{i=1}^M \sum_{j=1}^N \left\| \pi\!\left(R_i \mathbf{P}_j + \mathbf{t}_i;\, K, k_1, k_2\right) - \mathbf{u}_{ij} \right\|_2^2""",
             caption = "Maximum-Likelihood bundle adjustment objective for camera calibration."
         ),
         TextbookBlock.Diagram(
             svg = SCHUR_HESSIAN_SVG,
-            caption = "Each view's pose Tᵢ only affects its own image points, so the pose sub-block V = diag(V₁, …, Vₘ) is block-diagonal. Eliminating V via the Schur complement reduces every LM step to a single 6×6 matrix S."
+            caption = """Each view's pose \(T_i\) only affects its own image points, so the pose Hessian sub-block \(V = \mathrm{diag}(V_1, \dots, V_M)\) is block-diagonal. Eliminating \(V\) via the Schur complement reduces every LM step to a single \(6\times 6\) matrix \(S\)."""
         ),
         TextbookBlock.Derivation(
-            title = "Analytical SO(3) Jacobians & Schur-Complement Elimination",
+            title = """Analytical \(SO(3)\times\mathbb{R}^3\) Jacobians & Schur-Complement Elimination""",
             steps = listOf(
                 DerivationStep(
-                    prose = """**1. Perturb each pose on the \(SO(3) \times \mathbb{R}^3\) manifold:** Avoid Euler-angle singularities via left-multiplicative rotation updates \(R_i \leftarrow \exp([\delta\boldsymbol{\phi}_i]_\times) R_i\) and additive \(\mathbf{t}_i \leftarrow \mathbf{t}_i + \delta\mathbf{t}_i\). Letting \(\mathbf{q} = R_i\mathbf{P}_j\), the camera-frame point \(\mathbf{p}_c = \mathbf{q} + \mathbf{t}_i\) varies linearly as:""",
+                    prose = """**1. Perturb each pose on the product manifold \(SO(3) \times \mathbb{R}^3\):** Rather than coupling rotation and translation through \(\mathrm{Exp}_{SE(3)}\) (Chapter 6), we retract each pose cleanly as \(R_i \leftarrow \exp([\delta\boldsymbol{\phi}_i]_\times) R_i\) and \(\mathbf{t}_i \leftarrow \mathbf{t}_i + \delta\mathbf{t}_i\)—avoiding Euler singularities while decoupling the \(3\times 3\) translation Jacobian. Letting \(\mathbf{q} = R_i\mathbf{P}_j\), the camera-frame point \(\mathbf{p}_c = \mathbf{q} + \mathbf{t}_i\) varies linearly as:""",
                     equationLatex = """\delta\mathbf{p}_c = \delta\boldsymbol{\phi}_i \times \mathbf{q} + \delta\mathbf{t}_i = \begin{bmatrix} -[\mathbf{q}]_\times & I_3 \end{bmatrix} \begin{bmatrix} \delta\boldsymbol{\phi}_i \\ \delta\mathbf{t}_i \end{bmatrix}"""
                 ),
                 DerivationStep(
@@ -200,7 +200,7 @@ Detecting **Shi-Tomasi corners**, matching zero-mean normalized patches (**ZNCC*
         ),
         TextbookBlock.Equation(
             latex = """H_i \omega^* H_i^\top = (K R_i K^{-1})(K K^\top)(K^{-\top} R_i^\top K^\top) = K (R_i R_i^\top) K^\top = \omega^*""",
-            caption = "Conjugate-rotation self-calibration: for centered square pixels (cx=W/2, cy=H/2), this gives 6 linear equations per rotated pair in the single unknown f²!"
+            caption = """Conjugate-rotation self-calibration: for centered square pixels (\(c_x = W/2,\; c_y = H/2\)), this gives 6 linear equations per rotated pair in the single unknown \(f^2\)!"""
         ),
         TextbookBlock.Callout(
             kind = CalloutKind.HARDWARE,
@@ -211,7 +211,7 @@ Detecting **Shi-Tomasi corners**, matching zero-mean normalized patches (**ZNCC*
 • **Pure Rotation (Targetless):** Stand 2–5 m from a textured wall/room, lock an Anchor frame, pan/tilt 12°–25° in place → Shi-Tomasi + ZNCC + RANSAC recovers \(f\) and your exact \(SO(3)\) rotation angle \(\theta\) with zero props!"""
         ),
         TextbookBlock.LabCheckpoint(
-            title = "Calibrate Your OnePlus 13S Camera Three Ways",
+            title = "Calibrate Your Phone Camera Three Ways",
             prompt = """Launch the **3-Mode Camera2 Lab**! Compare your own calibrated `fx, fy, cx, cy, HFOV` (and `k₁, k₂` in Checkerboard mode) directly against Android Camera2's factory intrinsics.""",
             buttonLabel = "Launch 3-Mode Camera2 Lab",
             targetLabKey = "camera_lab"
@@ -220,7 +220,7 @@ Detecting **Shi-Tomasi corners**, matching zero-mean normalized patches (**ZNCC*
     selfChecks = listOf(
         SelfCheckQuestion(
             question = """Why are \(M \ge 3\) planar views with distinct 3D orientations required for Zhang's closed-form solution, and what breaks if you only translate parallel to the board?""",
-            answer = """The symmetric \(3\times 3\) IAC \(\omega = K^{-\top}K^{-1}\) has 5 degrees of freedom up to scale (4 if skew \(\gamma = 0\)). Each planar view provides 2 linear constraints, so 3 views give \(6 \ge 5\) equations. If all views share the same rotation \(R\) (pure translation), their homography columns \(\mathbf{h}_1, \mathbf{h}_2\) remain collinear across views, so every additional view repeats the exact same two equations and \(V\) stays rank-deficient."""
+            answer = """The symmetric \(3\times 3\) IAC \(\omega = K^{-\top}K^{-1}\) has 5 degrees of freedom up to scale (4 if skew \(\gamma = 0\)). Each planar view provides 2 linear constraints, so 3 views give \(6 \ge 5\) equations. If all views share the same rotation \(R\) (pure translation), their homography columns \(\mathbf{h}_1, \mathbf{h}_2\) remain collinear across views, so every additional view repeats the exact same two equations and \(V_{\text{IAC}}\) stays rank-deficient."""
         ),
         SelfCheckQuestion(
             question = """Why can 4 corners of an A4 page recover \(K\) via Zhang's closed-form solver, yet struggle to recover radial lens distortion \((k_1, k_2)\)?""",

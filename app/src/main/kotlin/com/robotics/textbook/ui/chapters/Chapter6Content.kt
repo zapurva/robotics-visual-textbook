@@ -85,7 +85,7 @@ val CHAPTER_6_TEXTBOOK = TextbookChapter(
     number = 6,
     title = "Pinhole Camera, SE(3) & Lens Distortion",
     subtitle = "Welcome to Track 2! Extending Lie theory from pure rotations SO(3) to full 6-DOF rigid poses SE(3), deriving the projective pinhole camera model K[R|t], modeling Brown–Conrady lens distortion, and controlling your real Camera2 optics.",
-    prerequisites = "Track 1 (Chapters 1–2: SO(3), Exp/Log, left Jacobian J_l) plus basic 3D geometry and similar triangles.",
+    prerequisites = """Track 1 (Chapters 1–2: \(SO(3)\), \(\mathrm{Exp}/\mathrm{Log}\), left Jacobian \(J_l\)) plus basic 3D geometry and similar triangles.""",
     notation = listOf(
         NotationItem("""SE(3),\; \mathfrak{se}(3)""", "Special Euclidean group of 6-DOF rigid poses \\(T = \\begin{bmatrix}R & \\mathbf{t} \\\\ \\mathbf{0}^\\top & 1\\end{bmatrix}\\) and its twist Lie algebra."),
         NotationItem("""\boldsymbol{\xi} = [\boldsymbol{\rho};\; \boldsymbol{\phi}] \in \mathbb{R}^6""", "6-DOF twist coordinates mapping to \\(SE(3)\\) via \\(\\mathrm{Exp}(\\boldsymbol{\\xi}) = \\exp([\\boldsymbol{\\xi}]_\\wedge)\\)."),
@@ -104,17 +104,17 @@ Combining rotation \(R \in SO(3)\) and translation \(\mathbf{t} \in \mathbb{R}^3
         ),
         TextbookBlock.Equation(
             latex = """T_{CW} = \begin{bmatrix} R_{CW} & \mathbf{t}_{CW} \\ \mathbf{0}^\top & 1 \end{bmatrix} \in SE(3), \qquad T_{CW}^{-1} = T_{WC} = \begin{bmatrix} R_{CW}^\top & -R_{CW}^\top \mathbf{t}_{CW} \\ \mathbf{0}^\top & 1 \end{bmatrix}""",
-            caption = "Extrinsic pose T_CW transforms a 3D world point into the camera frame: P_C = R_CW P_W + t_CW. Notice the camera's own optical center in world coordinates is O_W = −R_CWᵀ t_CW!"
+            caption = """Extrinsic pose \(T_{CW}\) transforms a 3D world point into the camera frame: \(\mathbf{P}_C = R_{CW}\mathbf{P}_W + \mathbf{t}_{CW}\). Notice the camera's own optical center in world coordinates is \(\mathbf{O}_W = -R_{CW}^\top \mathbf{t}_{CW}\)!"""
         ),
         TextbookBlock.Prose(
             """Just like \(SO(3)\), \(SE(3)\) is a curved **Lie group** whose tangent space at the identity is the 6D Lie algebra \(\mathfrak{se}(3)\). Stacking a translational twist \(\boldsymbol{\rho} \in \mathbb{R}^3\) and rotation vector \(\boldsymbol{\phi} \in \mathbb{R}^3\) into \(\boldsymbol{\xi} = [\boldsymbol{\rho};\; \boldsymbol{\phi}] \in \mathbb{R}^6\):"""
         ),
         TextbookBlock.Equation(
             latex = """[\boldsymbol{\xi}]_\wedge \triangleq \begin{bmatrix} [\boldsymbol{\phi}]_\times & \boldsymbol{\rho} \\ \mathbf{0}^\top & 0 \end{bmatrix} \in \mathfrak{se}(3) \implies \mathrm{Exp}(\boldsymbol{\xi}) = \exp([\boldsymbol{\xi}]_\wedge) = \begin{bmatrix} \mathrm{Exp}(\boldsymbol{\phi}) & J_l(\boldsymbol{\phi})\,\boldsymbol{\rho} \\ \mathbf{0}^\top & 1 \end{bmatrix}""",
-            caption = "Exact exponential map on SE(3)! Notice that the translation block is J_l(φ) ρ—NOT simply ρ—because rotating while translating traces a circular screw arc."
+            caption = """Exact exponential map on \(SE(3)\)! Notice that the translation block is \(J_l(\boldsymbol{\phi})\boldsymbol{\rho}\)—NOT simply \(\boldsymbol{\rho}\)—because rotating while translating traces a circular screw arc."""
         ),
         TextbookBlock.Derivation(
-            title = "Deriving Exp(ξ) = exp([ξ]∧) on SE(3) and Why the Left Jacobian J_l(φ) Appears",
+            title = """Deriving \(\mathrm{Exp}(\boldsymbol{\xi}) = \exp([\boldsymbol{\xi}]_\wedge)\) on \(SE(3)\) and Why the Left Jacobian \(J_l(\boldsymbol{\phi})\) Appears""",
             steps = listOf(
                 DerivationStep(
                     prose = """Compute successive powers of the block-upper-triangular \(4\times 4\) matrix \([\boldsymbol{\xi}]_\wedge = \begin{bmatrix} [\boldsymbol{\phi}]_\times & \boldsymbol{\rho} \\ \mathbf{0}^\top & 0 \end{bmatrix}\):""",
@@ -137,7 +137,7 @@ Combining rotation \(R \in SO(3)\) and translation \(\mathbf{t} \in \mathbb{R}^3
         ),
         TextbookBlock.Diagram(
             svg = PINHOLE_SVG,
-            caption = "Virtual front-facing pinhole geometry: placing the image plane at z = +f avoids the upside-down image flip while preserving identical similar-triangle math."
+            caption = """Virtual front-facing pinhole geometry: placing the image plane at \(z = +f\) avoids the upside-down image flip while preserving identical similar-triangle math."""
         ),
         TextbookBlock.Prose(
             """By similar triangles, the projected point on the **normalized image plane** (\(z = 1\)) is \((x_n, y_n) = (X/Z,\; Y/Z)\). Scaling by the pixel focal lengths \((f_x, f_y)\) and shifting to the pixel origin at the top-left corner via the **principal point** \((c_x, c_y)\) produces pixel coordinates \((u, v)\).
@@ -146,7 +146,7 @@ Because division by \(Z\) is nonlinear in Euclidean coordinates, projective geom
         ),
         TextbookBlock.Equation(
             latex = """\lambda \begin{bmatrix} u \\ v \\ 1 \end{bmatrix} = \underbrace{\begin{bmatrix} f_x & 0 & c_x \\ 0 & f_y & c_y \\ 0 & 0 & 1 \end{bmatrix}}_{K} \underbrace{\begin{bmatrix} R_{CW} & \mathbf{t}_{CW} \end{bmatrix}}_{[R\mid\mathbf{t}]} \begin{bmatrix} X_W \\ Y_W \\ Z_W \\ 1 \end{bmatrix}, \qquad \lambda = Z_C""",
-            caption = "The fundamental pinhole projection equation. Dividing by the third entry λ = Z_C recovers pixel coordinates (u, v)."
+            caption = """The fundamental pinhole projection equation. Dividing by the third entry \(\lambda = Z_C\) recovers pixel coordinates \((u, v)\)."""
         ),
         TextbookBlock.Derivation(
             title = "Connecting Physical Millimeters to Pixel Intrinsics K & Back-Projection Rays",
@@ -169,14 +169,14 @@ Because division by \(Z\) is nonlinear in Euclidean coordinates, projective geom
         ),
         TextbookBlock.Diagram(
             svg = DISTORTION_SVG,
-            caption = "Radial distortion warps straight lines outward (barrel, k₁ < 0, common on wide phone lenses) or inward (pincushion, k₁ > 0)."
+            caption = """Radial distortion warps straight lines outward (barrel, \(k_1 < 0\), common on wide phone lenses) or inward (pincushion, \(k_1 > 0\))."""
         ),
         TextbookBlock.Prose(
             """Crucially, lens distortion acts on the **normalized image plane** \((x_n, y_n) = (X/Z, Y/Z)\) *before* multiplying by \(K\). The standard **Brown–Conrady model** adds radial distortion \((k_1, k_2, k_3)\) plus tangential decentering distortion \((p_1, p_2)\) (when lens elements aren't perfectly parallel to the CMOS sensor):"""
         ),
         TextbookBlock.Equation(
             latex = """\begin{aligned} x_d &= x_n\!\left(1 + k_1 r^2 + k_2 r^4 + k_3 r^6\right) + 2p_1 x_n y_n + p_2(r^2 + 2x_n^2) \\ y_d &= y_n\!\left(1 + k_1 r^2 + k_2 r^4 + k_3 r^6\right) + p_1(r^2 + 2y_n^2) + 2p_2 x_n y_n \end{aligned}, \qquad r^2 = x_n^2 + y_n^2""",
-            caption = "Brown–Conrady forward distortion map, followed by u = f_x x_d + c_x, v = f_y y_d + c_y."
+            caption = """Brown–Conrady forward distortion map, followed by \(u = f_x x_d + c_x,\; v = f_y y_d + c_y\)."""
         ),
         TextbookBlock.Derivation(
             title = "Inverting Distortion (Undistortion) via 2D Newton–Raphson",
@@ -212,7 +212,7 @@ Because division by \(Z\) is nonlinear in Euclidean coordinates, projective geom
         ),
         TextbookBlock.Callout(
             kind = CalloutKind.HARDWARE,
-            title = "Inspecting Your Real OnePlus 13S Optics",
+            title = "Inspecting Your Android Smartphone's Real Optics",
             body = """In the **Live Camera2** lab, we read your phone's real CMOS dimensions, focal length, factory calibration \(K\), and `CLOCK_BOOTTIME` status—and let you tap **anywhere** on the live camera feed to compute the exact 3D unit bearing ray \(\hat{\mathbf{d}}_C = K^{-1}\tilde{\mathbf{u}}/\|\cdot\|\) in real time!"""
         ),
         TextbookBlock.LabCheckpoint(

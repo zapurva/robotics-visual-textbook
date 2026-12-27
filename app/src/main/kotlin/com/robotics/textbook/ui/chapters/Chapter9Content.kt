@@ -210,12 +210,12 @@ Even though a pixel \(\mathbf{u}_1\) in View 1 no longer determines a unique pix
         ),
         TextbookBlock.Equation(
             latex = """Z = \frac{f\,B}{d} \implies \sigma_Z \approx \frac{Z^2}{f\,B}\,\sigma_d \propto \frac{1}{\sin\alpha}""",
-            caption = "Triangulation depth error grows quadratically with distance Z and inversely with baseline B (and ray parallax angle α)."
+            caption = """Triangulation depth error grows quadratically with distance \(Z\) and inversely with baseline \(B\) (and ray parallax angle \(\alpha\))."""
         ),
         TextbookBlock.Callout(
             kind = CalloutKind.HARDWARE,
             title = "Two-View 3D Reconstruction Tips on Your Phone",
-            body = """In the **Live Stereo 3D** lab, your OnePlus 13S runs a complete Structure-from-Motion (SfM) pipeline (Shi-Tomasi → ZNCC → 8-Point Sampson RANSAC → \(E \to SE(3)\) Cheirality → DLT Triangulation → OpenGL 3D Cloud):
+            body = """In the **Live Stereo 3D** lab, your Android smartphone runs a complete Structure-from-Motion (SfM) pipeline (Shi-Tomasi → ZNCC → 8-Point Sampson RANSAC → \(E \to SE(3)\) Cheirality → DLT Triangulation → OpenGL 3D Cloud):
 • **Aim at a 3D textured scene** 0.8–2.5 m away (books on a desk, coffee mug + monitor, plants, bookshelf).
 • **Sidestep 15–30 cm sideways** between View 1 and View 2 (aiming slightly inward at the same object). Avoid pure rotation (\(\alpha < 2^\circ\)), which collapses parallax and makes depth ill-conditioned!"""
         ),

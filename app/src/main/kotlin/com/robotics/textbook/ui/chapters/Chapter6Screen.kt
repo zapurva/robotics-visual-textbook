@@ -1,15 +1,10 @@
 package com.robotics.textbook.ui.chapters
 
-import android.Manifest
-import android.content.pm.PackageManager
 import android.graphics.SurfaceTexture
 import android.view.TextureView
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,17 +12,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
@@ -42,9 +37,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,17 +52,20 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.robotics.textbook.camera.Camera2Controller
+import com.robotics.textbook.camera.CameraPermissionPromptCard
+import com.robotics.textbook.camera.CameraPermissionState
+import com.robotics.textbook.camera.rememberCameraPermissionState
 import com.robotics.textbook.gl.GlSceneRenderer
 import com.robotics.textbook.gl.SceneState
 import com.robotics.textbook.gl.SceneTrail
@@ -84,6 +82,7 @@ import com.robotics.textbook.ui.components.LatexFormulaCard
 import com.robotics.textbook.ui.components.ViewportOverlayContainer
 import com.robotics.textbook.ui.theme.LabColors
 import com.robotics.textbook.ui.theme.LabIcons
+import com.robotics.textbook.ui.theme.fmt
 import kotlin.math.PI
 import kotlin.math.acos
 import kotlin.math.tan
@@ -104,34 +103,26 @@ fun Chapter6Screen(onBack: () -> Unit) {
     val context = LocalContext.current
     val frustumRenderer = remember { GlSceneRenderer() }
 
-    var activeTab by remember { mutableStateOf(Chapter6Tab.READ) }
+    var activeTab by rememberSaveable { mutableStateOf(Chapter6Tab.READ) }
 
     // --- Tab 2: Pinhole & Distortion Sandbox State ---
-    var sandboxMode by remember { mutableStateOf(SandboxViewMode.DISTORTION_2D) }
-    var focalMm by remember { mutableFloatStateOf(28f) }     // 14mm .. 85mm full-frame equiv
-    var k1 by remember { mutableFloatStateOf(-0.22f) }       // -0.45 .. +0.45
-    var p1 by remember { mutableFloatStateOf(0.0f) }         // -0.06 .. +0.06
-    var cxShiftFrac by remember { mutableFloatStateOf(0f) }  // -0.15 .. +0.15 (simulates OIS)
+    var sandboxMode by rememberSaveable { mutableStateOf(SandboxViewMode.DISTORTION_2D) }
+    var focalMm by rememberSaveable { mutableFloatStateOf(28f) }     // 14mm .. 85mm (4:3 36x27mm sensor)
+    var k1 by rememberSaveable { mutableFloatStateOf(-0.22f) }       // -0.45 .. +0.45
+    var p1 by rememberSaveable { mutableFloatStateOf(0.0f) }         // -0.06 .. +0.06
+    var cxShiftFrac by rememberSaveable { mutableFloatStateOf(0f) }  // -0.15 .. +0.15 (simulates OIS)
 
     // --- Tab 3: Live Camera2 State ---
     val cameraController = remember { Camera2Controller(context) }
-    var hasCameraPerm by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
-                PackageManager.PERMISSION_GRANTED
-        )
-    }
-    val permissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted -> hasCameraPerm = granted }
+    val cameraPermState = rememberCameraPermissionState()
 
-    var manualFocus by remember { mutableStateOf(false) }
-    var focusDiopters by remember { mutableFloatStateOf(0f) }
-    var oisEnabled by remember { mutableStateOf(false) }
+    var manualFocus by rememberSaveable { mutableStateOf(false) }
+    var focusDiopters by rememberSaveable { mutableFloatStateOf(0f) }
+    var oisEnabled by rememberSaveable { mutableStateOf(false) }
 
     val subtitle = when (activeTab) {
         Chapter6Tab.READ -> "Track 2 • Standalone Projective Geometry Textbook"
-        Chapter6Tab.PINHOLE_SANDBOX -> "Virtual Full-Frame 36×24mm • f = ${"%.0f".format(focalMm)}mm"
+        Chapter6Tab.PINHOLE_SANDBOX -> "Virtual 4:3 Sensor 36×27 mm • f = ${fmt("%.0f", focalMm)} mm"
         Chapter6Tab.LIVE_CAMERA2 -> "Camera2 Live Lab • Focus Breathing, OIS & K⁻¹ Bearing Rays"
     }
 
@@ -185,11 +176,10 @@ fun Chapter6Screen(onBack: () -> Unit) {
 
             Chapter6Tab.LIVE_CAMERA2 -> LiveCamera2LabView(
                 controller = cameraController,
-                hasPermission = hasCameraPerm,
+                permissionState = cameraPermState,
                 manualFocus = manualFocus,
                 focusDiopters = focusDiopters,
                 oisEnabled = oisEnabled,
-                onRequestPermission = { permissionLauncher.launch(Manifest.permission.CAMERA) },
                 onManualFocusChange = { enabled ->
                     manualFocus = enabled
                     cameraController.updateControls(enabled, focusDiopters, oisEnabled)
@@ -303,10 +293,11 @@ private fun PinholeSandboxView(
                 Box(
                     modifier = Modifier
                         .weight(1f)
+                        .defaultMinSize(minHeight = 44.dp)
                         .clip(RoundedCornerShape(7.dp))
                         .background(if (selected) LabColors.Accent else Color.Transparent)
-                        .clickable { onModeChange(m) }
-                        .padding(vertical = 7.dp),
+                        .selectable(selected = selected, role = Role.Tab, onClick = { onModeChange(m) })
+                        .padding(vertical = 8.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -367,14 +358,14 @@ private fun PinholeSandboxView(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    MetricTag("f_x", "${"%.0f".format(k.fx)} px", LabColors.Accent)
-                    MetricTag("H-FOV", "${"%.1f".format(k.hfovDeg())}°", LabColors.Gyro)
-                    MetricTag("Corner Err", "${"%.1f".format(cornerErrPx)} px", if (cornerErrPx > 15.0) LabColors.Danger else LabColors.Accel)
+                    MetricTag("fx", "${fmt("%.0f", k.fx)} px", LabColors.Accent)
+                    MetricTag("H-FOV", "${fmt("%.1f", k.hfovDeg())}°", LabColors.Gyro)
+                    MetricTag("Corner Err", "${fmt("%.1f", cornerErrPx)} px", if (cornerErrPx > 15.0) LabColors.DangerText else LabColors.Accel)
                 }
 
                 ParamSlider(
-                    label = "Focal Length f (35mm equiv)",
-                    valueText = "${"%.0f".format(focalMm)} mm",
+                    label = "Focal Length f (36×27 mm)",
+                    valueText = "${fmt("%.0f", focalMm)} mm",
                     value = focalMm,
                     range = 14f..85f,
                     color = LabColors.Accent,
@@ -382,7 +373,7 @@ private fun PinholeSandboxView(
                 )
                 ParamSlider(
                     label = "Radial Distortion k₁",
-                    valueText = "%+.2f (%s)".format(k1, when { k1 < -0.02f -> "Barrel"; k1 > 0.02f -> "Pincushion"; else -> "Ideal" }),
+                    valueText = fmt("%+.2f (%s)", k1, when { k1 < -0.02f -> "Barrel"; k1 > 0.02f -> "Pincushion"; else -> "Ideal" }),
                     value = k1,
                     range = -0.45f..0.45f,
                     color = LabColors.Accel,
@@ -390,15 +381,15 @@ private fun PinholeSandboxView(
                 )
                 ParamSlider(
                     label = "Tangential Distortion p₁",
-                    valueText = "%+.3f".format(p1),
+                    valueText = fmt("%+.3f", p1),
                     value = p1,
                     range = -0.06f..0.06f,
                     color = LabColors.Mag,
                     onValueChange = onP1Change
                 )
                 ParamSlider(
-                    label = "Principal Point Shift Δc_x (OIS)",
-                    valueText = "%+.0f px".format(cxShiftFrac * k.width),
+                    label = "Principal Point Shift Δcx (OIS)",
+                    valueText = fmt("%+.0f px", cxShiftFrac * k.width),
                     value = cxShiftFrac,
                     range = -0.15f..0.15f,
                     color = LabColors.Gyro,
@@ -501,7 +492,7 @@ private fun DistortionGridCanvas(
             Text("┄ Ideal", color = LabColors.Accent, fontSize = 10.sp)
             Text("━ Distorted", color = LabColors.Accel, fontSize = 10.sp, fontWeight = FontWeight.Bold)
             Text("→ Error", color = LabColors.AxisX, fontSize = 10.sp)
-            Text("+ (c_x,c_y)", color = LabColors.Gyro, fontSize = 10.sp)
+            Text("+ (cx, cy)", color = LabColors.Gyro, fontSize = 10.sp)
         }
     }
 }
@@ -509,15 +500,15 @@ private fun DistortionGridCanvas(
 @Composable
 private fun LiveCamera2LabView(
     controller: Camera2Controller,
-    hasPermission: Boolean,
+    permissionState: CameraPermissionState,
     manualFocus: Boolean,
     focusDiopters: Float,
     oisEnabled: Boolean,
-    onRequestPermission: () -> Unit,
     onManualFocusChange: (Boolean) -> Unit,
     onFocusDioptersChange: (Float) -> Unit,
     onOisChange: (Boolean) -> Unit
 ) {
+    val hasPermission = permissionState.hasPermission
     val lifecycleOwner = LocalLifecycleOwner.current
     LaunchedEffect(controller) {
         controller.ensureProfileLoaded()
@@ -568,30 +559,10 @@ private fun LiveCamera2LabView(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         if (!hasPermission) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(LabColors.Surface, RoundedCornerShape(16.dp))
-                    .border(1.dp, LabColors.Border, RoundedCornerShape(16.dp))
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text("Camera2 Permission Needed", color = LabColors.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                Text(
-                    text = "Grant camera access to stream your phone's real back lens, test manual focus breathing & OIS lock, and tap pixels to unproject 3D bearing rays via K⁻¹.",
-                    color = LabColors.TextSecondary,
-                    fontSize = 13.sp,
-                    lineHeight = 19.sp
-                )
-                Button(
-                    onClick = onRequestPermission,
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = LabColors.Accent, contentColor = LabColors.Background)
-                ) {
-                    Text("Enable Camera2 Live Lab", fontWeight = FontWeight.Bold)
-                }
-            }
+            CameraPermissionPromptCard(
+                description = "Grant camera access to stream your phone's real back lens, test manual focus breathing & OIS lock, and tap pixels to unproject 3D bearing rays via K⁻¹.",
+                permissionState = permissionState
+            )
         } else {
             // Live 3:4 Portrait Camera2 Feed with Projective Overlay
             Box(
@@ -663,8 +634,8 @@ private fun LiveCamera2LabView(
                 // Top HUD badge
                 val camErr = telemetry.errorMessage
                 Text(
-                    text = camErr ?: "Tap anywhere to unproject 3D ray d̂_C = K⁻¹ũ / ‖·‖",
-                    color = if (camErr != null) LabColors.Danger else LabColors.TextPrimary,
+                    text = camErr ?: "Tap anywhere to unproject 3D ray d̂ (cam) = K⁻¹ũ / ‖·‖",
+                    color = if (camErr != null) LabColors.DangerText else LabColors.TextPrimary,
                     fontSize = 10.5.sp,
                     modifier = Modifier
                         .align(Alignment.TopStart)
@@ -675,7 +646,7 @@ private fun LiveCamera2LabView(
 
                 // Bottom-right live exposure/ISO pill
                 Text(
-                    text = "${"%.1f".format(telemetry.exposureMs)} ms • ISO ${telemetry.iso} • ${"%.1f".format(telemetry.focusDiopters)} D",
+                    text = "${fmt("%.1f", telemetry.exposureMs)} ms • ISO ${telemetry.iso} • ${fmt("%.1f", telemetry.focusDiopters)} D",
                     color = LabColors.Gyro,
                     fontSize = 10.5.sp,
                     fontFamily = FontFamily.Monospace,
@@ -701,15 +672,15 @@ private fun LiveCamera2LabView(
             ) {
                 Text("Tapped Pixel → Back-Projected 3D Bearing Ray", color = LabColors.Accel, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    text = "Pixel (u, v)    = (${"%.0f".format(tapPx!!.x)}, ${"%.0f".format(tapPx!!.y)}) px",
+                    text = "Pixel (u, v)    = (${fmt("%.0f", tapPx!!.x)}, ${fmt("%.0f", tapPx!!.y)}) px",
                     color = LabColors.TextPrimary, fontSize = 11.5.sp, fontFamily = FontFamily.Monospace
                 )
                 Text(
-                    text = "Normalized K⁻¹ũ = (${"%+.3f".format(norm.x)}, ${"%+.3f".format(norm.y)}, 1.000)",
+                    text = "Normalized K⁻¹ũ = (${fmt("%+.3f", norm.x)}, ${fmt("%+.3f", norm.y)}, 1.000)",
                     color = LabColors.Gyro, fontSize = 11.5.sp, fontFamily = FontFamily.Monospace
                 )
                 Text(
-                    text = "Unit Ray d̂_C    = (${"%+.3f".format(ray.x)}, ${"%+.3f".format(ray.y)}, ${"%+.3f".format(ray.z)}) • α = ${"%.1f".format(angleDeg)}°",
+                    text = "Unit Ray d̂      = (${fmt("%+.3f", ray.x)}, ${fmt("%+.3f", ray.y)}, ${fmt("%+.3f", ray.z)}) • α = ${fmt("%.1f", angleDeg)}°",
                     color = LabColors.Accent, fontSize = 11.5.sp, fontFamily = FontFamily.Monospace
                 )
             }
@@ -751,12 +722,14 @@ private fun LiveCamera2LabView(
             }
 
             if (manualFocus && profile.supportsManualFocus) {
-                val distLabel = if (focusDiopters < 0.05f) "∞ (Infinity)" else "${"%.2f".format(1.0 / focusDiopters)} m"
+                val maxDiopters = profile.minFocusDiopters.coerceAtLeast(0.1f)
+                val clampedDiopters = focusDiopters.coerceIn(0f, maxDiopters)
+                val distLabel = if (clampedDiopters < 0.05f) "∞ (Infinity)" else "${fmt("%.2f", 1.0 / clampedDiopters)} m"
                 ParamSlider(
                     label = "Focus Distance ($distLabel)",
-                    valueText = "${"%.2f".format(focusDiopters)} D",
-                    value = focusDiopters,
-                    range = 0f..profile.minFocusDiopters.coerceAtLeast(1f),
+                    valueText = "${fmt("%.2f", clampedDiopters)} D",
+                    value = clampedDiopters,
+                    range = 0f..maxDiopters,
                     color = LabColors.Accent,
                     onValueChange = onFocusDioptersChange
                 )
@@ -774,7 +747,7 @@ private fun LiveCamera2LabView(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Optical Image Stabilization (OIS)", color = LabColors.TextPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-                        Text("Keep OFF for rigid principal point (c_x, c_y)", color = LabColors.TextSecondary, fontSize = 11.sp)
+                        Text("Keep OFF for rigid principal point (cx, cy)", color = LabColors.TextSecondary, fontSize = 11.sp)
                     }
                     Switch(
                         checked = oisEnabled,
@@ -799,15 +772,15 @@ private fun LiveCamera2LabView(
                     color = LabColors.Gyro, fontSize = 11.sp, fontWeight = FontWeight.SemiBold
                 )
                 Text(
-                    text = "fx = ${"%.1f".format(kFull.fx)}, fy = ${"%.1f".format(kFull.fy)} px • cx = ${"%.1f".format(kFull.cx)}, cy = ${"%.1f".format(kFull.cy)}",
+                    text = "fx = ${fmt("%.1f", kFull.fx)}, fy = ${fmt("%.1f", kFull.fy)} px • cx = ${fmt("%.1f", kFull.cx)}, cy = ${fmt("%.1f", kFull.cy)}",
                     color = LabColors.TextPrimary, fontSize = 11.sp, fontFamily = FontFamily.Monospace
                 )
                 Text(
-                    text = "Sensor ${"%.2f".format(profile.sensorWidthMm)}×${"%.2f".format(profile.sensorHeightMm)} mm • ${profile.pixelArrayWidth}×${profile.pixelArrayHeight} px • f = ${"%.2f".format(profile.focalLengthMm)} mm",
+                    text = "Sensor ${fmt("%.2f", profile.sensorWidthMm)}×${fmt("%.2f", profile.sensorHeightMm)} mm • ${profile.pixelArrayWidth}×${profile.pixelArrayHeight} px • f = ${fmt("%.2f", profile.focalLengthMm)} mm",
                     color = LabColors.TextSecondary, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace
                 )
                 Text(
-                    text = "FOV ${"%.1f".format(kFull.hfovDeg())}° × ${"%.1f".format(kFull.vfovDeg())}° • IMU Clock Sync: ${if (profile.timestampSyncedToImu) "YES (CLOCK_BOOTTIME)" else "UNKNOWN"}",
+                    text = "FOV ${fmt("%.1f", kFull.hfovDeg())}° × ${fmt("%.1f", kFull.vfovDeg())}° • IMU Clock Sync: ${if (profile.timestampSyncedToImu) "YES (CLOCK_BOOTTIME)" else "UNKNOWN"}",
                     color = if (profile.timestampSyncedToImu) LabColors.Success else LabColors.Accel,
                     fontSize = 10.5.sp,
                     fontFamily = FontFamily.Monospace

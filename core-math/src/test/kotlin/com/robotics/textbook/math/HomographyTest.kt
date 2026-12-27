@@ -132,4 +132,95 @@ class HomographyTest {
         assertEquals(1.0, x!![0], 1e-9)
         assertEquals(3.0, x[1], 1e-9)
     }
+
+    @Test
+    fun intersectLinesP2DetectsParallelLinesAndRecoversVanishingPoints() {
+        // Strictly parallel horizontal lines -> null
+        org.junit.Assert.assertNull(
+            HomographySolver.intersectLinesP2(Vec2(0.0, 0.0), Vec2(10.0, 0.0), Vec2(0.0, 5.0), Vec2(10.0, 5.0))
+        )
+        // Large pixel coordinates parallel lines (scale-invariant parallel check) -> null
+        org.junit.Assert.assertNull(
+            HomographySolver.intersectLinesP2(Vec2(1000.0, 2000.0), Vec2(2000.0, 2500.0), Vec2(1000.0, 2100.0), Vec2(2000.0, 2600.0))
+        )
+        // Converging lines meeting at (300, 120)
+        val vp = HomographySolver.intersectLinesP2(Vec2(0.0, 420.0), Vec2(150.0, 270.0), Vec2(600.0, 420.0), Vec2(450.0, 270.0))
+        assertNotNull(vp)
+        assertEquals(300.0, vp!!.x, 1e-9)
+        assertEquals(120.0, vp.y, 1e-9)
+    }
+
+    @Test
+    fun signedCrossRatioEvaluatesHarmonicConjugateToMinusOne() {
+        // Harmonic quadruple: A=0, B=6, C=2, D=-6 => ((2-0)*(-6-6)) / ((-6-0)*(2-6)) = -24 / 24 = -1
+        val a = Vec2(0.0, 0.0)
+        val b = Vec2(6.0, 0.0)
+        val c = Vec2(2.0, 0.0)
+        val d = Vec2(-6.0, 0.0)
+        assertEquals(-1.0, HomographySolver.crossRatio(a, b, c, d), 1e-12)
+
+        // Preserved under projective homography
+        val src = listOf(Vec2(-6.0, -2.0), Vec2(6.0, -2.0), Vec2(6.0, 2.0), Vec2(-6.0, 2.0))
+        val dst = listOf(Vec2(120.0, 80.0), Vec2(540.0, 130.0), Vec2(610.0, 490.0), Vec2(70.0, 430.0))
+        val h = HomographySolver.solveDlt(src, dst, normalize = true)!!.h
+        val crAfter = HomographySolver.crossRatio(
+            HomographySolver.apply(h, a)!!,
+            HomographySolver.apply(h, b)!!,
+            HomographySolver.apply(h, c)!!,
+            HomographySolver.apply(h, d)!!
+        )
+        assertEquals(-1.0, crAfter, 1e-9)
+    }
+
+    @Test
+    fun decomposePlanarPoseIsInvariantToSignFlipAndSupportsOffOriginCentroid() {
+        val k = CameraIntrinsics.fromFocalMm(28.0, 36.0, 27.0, 1000, 750)
+        val truePose = SE3(
+            rotation = SO3.exp(Vec3(0.25, -0.30, 0.15)),
+            translation = Vec3(-0.4, 0.2, 2.2)
+        )
+        // Off-origin target centered at (2.0, 1.5)
+        val planePts = listOf(Vec2(1.5, 1.0), Vec2(2.5, 1.0), Vec2(2.5, 2.0), Vec2(1.5, 2.0))
+        val imgPts = planePts.map { k.projectWorld(Vec3(it.x, it.y, 0.0), truePose)!! }
+        val h = HomographySolver.solveDlt(planePts, imgPts, normalize = true)!!.h
+
+        val posePos = HomographySolver.decomposePlanarPose(h, k, targetCentroid = Vec2(2.0, 1.5))!!
+        val poseNeg = HomographySolver.decomposePlanarPose(h * -1.0, k, targetCentroid = Vec2(2.0, 1.5))!!
+        assertTrue((posePos boxminus truePose).norm() < 1e-6)
+        assertTrue((poseNeg boxminus truePose).norm() < 1e-6)
+    }
+
+    @Test
+    fun ransacHomographyHandlesHeavyOutliersAndShiTomasiClampsSmallBorderMargin() {
+        val srcQuad = listOf(Vec2(0.0, 0.0), Vec2(1.0, 0.0), Vec2(1.0, 1.0), Vec2(0.0, 1.0))
+        val dstQuad = listOf(Vec2(110.0, 90.0), Vec2(420.0, 125.0), Vec2(470.0, 380.0), Vec2(85.0, 355.0))
+        val hTrue = HomographySolver.solveDlt(srcQuad, dstQuad, normalize = true)!!.h
+        val rng = java.util.Random(4242L)
+
+        val inliers = (0 until 30).map {
+            val p = Vec2(rng.nextDouble() * 1.4 - 0.2, rng.nextDouble() * 1.4 - 0.2)
+            val q = HomographySolver.apply(hTrue, p)!!
+            p to Vec2(q.x + rng.nextGaussian() * 0.2, q.y + rng.nextGaussian() * 0.2)
+        }
+        val outliers = List(18) {
+            Vec2(rng.nextDouble(), rng.nextDouble()) to Vec2(rng.nextDouble() * 500.0, rng.nextDouble() * 400.0)
+        }
+        val ransac = ImageFeatures.estimateHomographyRansac((inliers + outliers).shuffled(rng), inlierThreshPx = 2.0, maxIters = 500)
+        assertNotNull(ransac)
+        assertTrue("Expected most clean inliers recovered (got ${ransac!!.inliers.size})", ransac.inliers.size >= 26)
+        assertTrue("Inlier RMS should be sub-pixel (got ${ransac.rmsInlierErrorPx})", ransac.rmsInlierErrorPx < 0.7)
+
+        // borderMargin < 2 must be clamped safely without ArrayIndexOutOfBoundsException
+        val w = 32
+        val h = 32
+        val data = FloatArray(w * h) { idx ->
+            val x = idx % w; val y = idx / w
+            if (((x / 4) + (y / 4)) % 2 == 0) 0.9f else 0.1f
+        }
+        val img = GrayImage(w, h, data)
+        val c0 = ImageFeatures.detectShiTomasiCorners(img, borderMargin = 0)
+        val c1 = ImageFeatures.detectShiTomasiCorners(img, borderMargin = 1)
+        assertTrue("Clamped borderMargin=0 should detect corners safely", c0.isNotEmpty())
+        assertTrue("Clamped borderMargin=1 should detect corners safely", c1.isNotEmpty())
+    }
 }

@@ -173,4 +173,81 @@ class EpipolarGeometryTest {
             EpipolarGeometry.decomposeEssentialAndCheirality(rank1, pairs, testK) == null
         )
     }
+
+    @Test
+    fun pureLateralStereoAndZeroMatrixProduceNullEpipoles() {
+        val lateralPose = SE3(SO3.IDENTITY, Vec3(-0.6, 0.0, 0.0))
+        val fLat = EpipolarGeometry.fundamentalFromEssential(EpipolarGeometry.essentialFromPose(lateralPose), testK)
+        val (e1, e2) = EpipolarGeometry.epipoles(fLat)
+        org.junit.Assert.assertNull("Pure lateral stereo must have e1 at infinity", e1)
+        org.junit.Assert.assertNull("Pure lateral stereo must have e2 at infinity", e2)
+
+        val (z1, z2) = EpipolarGeometry.epipoles(Mat3.ZERO)
+        org.junit.Assert.assertNull("Zero F must return null e1", z1)
+        org.junit.Assert.assertNull("Zero F must return null e2", z2)
+    }
+
+    @Test
+    fun distinctIntrinsicsDistortedTriangulationAndEpipolarLineIn1Work() {
+        val k1 = CameraIntrinsics(fx = 520.0, fy = 515.0, cx = 245.0, cy = 175.0, width = 480, height = 360)
+        val k2 = CameraIntrinsics(fx = 640.0, fy = 650.0, cx = 310.0, cy = 230.0, width = 640, height = 480)
+        val dist1 = DistortionCoeffs(k1 = -0.18, k2 = 0.04)
+        val dist2 = DistortionCoeffs(k1 = -0.12, k2 = 0.03)
+        val truePose21 = SE3(SO3.exp(Vec3(0.06, -0.22, 0.03)), Vec3(-0.75, 0.12, 0.25))
+
+        val scene = EpipolarGeometry.generateMultiDepthScene()
+        val distortedPairs = scene.mapNotNull { pw ->
+            val u1 = k1.projectDistorted(pw, dist1) ?: return@mapNotNull null
+            val u2 = k2.projectWorld(pw, truePose21, dist2) ?: return@mapNotNull null
+            Triple(pw, u1, u2)
+        }
+        val eTrue = EpipolarGeometry.essentialFromPose(truePose21)
+        val decomp = EpipolarGeometry.decomposeEssentialAndCheirality(
+            eRaw = eTrue,
+            matches = distortedPairs.map { it.second to it.third },
+            k1 = k1,
+            k2 = k2,
+            dist1 = dist1,
+            dist2 = dist2
+        )
+        assertNotNull(decomp)
+        val baseline = truePose21.translation.norm()
+        for ((pw, u1, u2) in distortedPairs) {
+            val tri = EpipolarGeometry.triangulatePointDlt(u1, u2, decomp!!.bestPose21, k1, k2, dist1, dist2)!!
+            assertTrue("Distorted 3D error must be tiny", (tri.pointCam1 * baseline - pw).norm() < 1e-3)
+        }
+
+        // Verify epipolarLineIn1 and sampsonErrorSq on ideal distinct-K projections
+        val f = EpipolarGeometry.fundamentalFromEssential(eTrue, k1, k2)
+        val (e1, _) = EpipolarGeometry.epipoles(f)
+        assertNotNull(e1)
+        val pw0 = scene[0]
+        val u1Ideal = k1.projectIdeal(pw0)!!
+        val u2Ideal = k2.projectWorld(pw0, truePose21)!!
+        val l1 = EpipolarGeometry.epipolarLineIn1(f, u2Ideal)
+        val distToU1 = abs(l1 dot Vec3(u1Ideal.x, u1Ideal.y, 1.0)) / sqrt(l1.x * l1.x + l1.y * l1.y)
+        val distToE1 = abs(l1 dot Vec3(e1!!.x, e1.y, 1.0)) / sqrt(l1.x * l1.x + l1.y * l1.y)
+        assertTrue("l1 must pass through u1 (dist=$distToU1)", distToU1 < 1e-6)
+        assertTrue("l1 must pass through e1 (dist=$distToE1)", distToE1 < 1e-6)
+        assertEquals(0.0, EpipolarGeometry.sampsonErrorSq(f, u1Ideal, u2Ideal), 1e-10)
+        assertTrue(EpipolarGeometry.sampsonErrorSq(f, u1Ideal + Vec2(0.0, 5.0), u2Ideal) > 1.0)
+    }
+
+    @Test
+    fun eightPointFlagsCoplanarSceneDegeneracy() {
+        val truePose21 = SE3(SO3.exp(Vec3(0.04, -0.18, 0.02)), Vec3(-0.7, 0.05, 0.15))
+        // All 16 points lie on the single plane Z = 3.5 -> coplanar 8-point degeneracy!
+        val planarPts = ArrayList<Vec3>()
+        for (ix in -2..1) {
+            for (iy in -2..1) {
+                planarPts.add(Vec3(ix * 0.45 + 0.2, iy * 0.35 + 0.1, 3.5))
+            }
+        }
+        val pairs = planarPts.map { pw ->
+            testK.projectIdeal(pw)!! to testK.projectWorld(pw, truePose21)!!
+        }
+        val fRes = EpipolarGeometry.solveFundamental8Point(pairs.map { it.first }, pairs.map { it.second }, normalize = true)
+        assertNotNull(fRes)
+        assertTrue("Coplanar scene must flag 8-point degeneracy (cond=${fRes!!.conditionNumber})", fRes.isDegenerate)
+    }
 }

@@ -13,10 +13,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 
 /**
  * Reusable Compose wrapper around an OpenGL ES 3.0 GLSurfaceView with 24-bit depth buffer
@@ -33,7 +33,9 @@ fun Viewport3D(
     val density = context.resources.displayMetrics.density
 
     val glView = remember(renderer) {
-        renderer.pointSizePx = (density * 5.2f).coerceIn(8f, 24f)
+        if (renderer.pointSizePx <= 0f) {
+            renderer.pointSizePx = (density * 5.2f).coerceIn(8f, 24f)
+        }
         GLSurfaceView(context).apply {
             setEGLContextClientVersion(3)
             setEGLConfigChooser(8, 8, 8, 8, 24, 0)
