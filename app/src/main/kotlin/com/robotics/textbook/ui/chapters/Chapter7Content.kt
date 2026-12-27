@@ -27,12 +27,12 @@ private val HOMOGRAPHY_SVG = """
   <text x="122" y="75" fill="#FBBF24" font-size="11.5" font-family="monospace">ũ' ~ H ũ</text>
   <text x="120" y="100" fill="#94A3B8" font-size="9.5" font-family="monospace">8 DOF (PGL 3)</text>
   <!-- Right: Perspective Quad + Vanishing Point + Horizon -->
-  <line x1="190" y1="24" x2="346" y2="24" stroke="#F43F5E" stroke-width="1.3" stroke-dasharray="5,4"/>
+  <line x1="190" y1="24.3" x2="346" y2="24.3" stroke="#F43F5E" stroke-width="1.3" stroke-dasharray="5,4"/>
   <text x="200" y="17" fill="#F43F5E" font-size="10" font-family="monospace">Vanishing line l_∞</text>
-  <!-- Rays converging to vanishing point v1 = (292, 24) -->
-  <line x1="205" y1="128" x2="292" y2="24" stroke="#64748B" stroke-width="1" stroke-dasharray="3,3"/>
-  <line x1="322" y1="138" x2="292" y2="24" stroke="#64748B" stroke-width="1" stroke-dasharray="3,3"/>
-  <circle cx="292" cy="24" r="4" fill="#F43F5E"/>
+  <!-- Rays converging to exact vanishing point v1 = (291.4, 24.3) -->
+  <line x1="205" y1="128" x2="291.4" y2="24.3" stroke="#64748B" stroke-width="1" stroke-dasharray="3,3"/>
+  <line x1="322" y1="138" x2="291.4" y2="24.3" stroke="#64748B" stroke-width="1" stroke-dasharray="3,3"/>
+  <circle cx="291.4" cy="24.3" r="4" fill="#F43F5E"/>
   <text x="299" y="34" fill="#F43F5E" font-size="10" font-family="monospace">v₁</text>
   <!-- Warped quad -->
   <polygon points="240,86 308,86 322,138 205,128" fill="rgba(251,191,36,0.12)" stroke="#FBBF24" stroke-width="2"/>
@@ -45,24 +45,24 @@ private val HOMOGRAPHY_SVG = """
 """.trimIndent()
 
 private val CROSS_RATIO_SVG = """
-<svg viewBox="0 0 360 120" xmlns="http://www.w3.org/2000/svg">
-  <rect x="0" y="0" width="360" height="120" fill="#0B101B" rx="8"/>
+<svg viewBox="0 0 360 124" xmlns="http://www.w3.org/2000/svg">
+  <rect x="0" y="0" width="360" height="124" fill="#0B101B" rx="8"/>
   <!-- Camera center O -->
   <circle cx="48" cy="20" r="4" fill="#F8FAFC"/>
-  <text x="56" y="23" fill="#F8FAFC" font-size="10.5" font-family="monospace">O (Projection Center)</text>
-  <!-- Four rays through A,B,C,D -->
-  <line x1="48" y1="20" x2="105" y2="102" stroke="#38BDF8" stroke-width="1.2" opacity="0.65"/>
-  <line x1="48" y1="20" x2="165" y2="102" stroke="#38BDF8" stroke-width="1.2" opacity="0.65"/>
-  <line x1="48" y1="20" x2="230" y2="102" stroke="#38BDF8" stroke-width="1.2" opacity="0.65"/>
-  <line x1="48" y1="20" x2="322" y2="102" stroke="#38BDF8" stroke-width="1.2" opacity="0.65"/>
-  <!-- Line 1 (tilted) -->
-  <line x1="78" y1="68" x2="285" y2="48" stroke="#22D3EE" stroke-width="1.8"/>
-  <circle cx="84" cy="67" r="3.3" fill="#22D3EE"/>
-  <circle cx="117" cy="64" r="3.3" fill="#22D3EE"/>
-  <circle cx="159" cy="60" r="3.3" fill="#22D3EE"/>
-  <circle cx="226" cy="54" r="3.3" fill="#22D3EE"/>
-  <text x="242" y="45" fill="#22D3EE" font-size="10" font-family="monospace">A', B', C', D'</text>
-  <!-- Line 2 (horizontal) -->
+  <text x="56" y="23" fill="#F8FAFC" font-size="10" font-family="monospace">O (Projection Center)</text>
+  <!-- Four rays through A(100,95), B(155,95), C(215,95), D(300,95) extended to y=102 -->
+  <line x1="48" y1="20" x2="104.9" y2="102" stroke="#38BDF8" stroke-width="1.2" opacity="0.65"/>
+  <line x1="48" y1="20" x2="165.0" y2="102" stroke="#38BDF8" stroke-width="1.2" opacity="0.65"/>
+  <line x1="48" y1="20" x2="230.6" y2="102" stroke="#38BDF8" stroke-width="1.2" opacity="0.65"/>
+  <line x1="48" y1="20" x2="323.5" y2="102" stroke="#38BDF8" stroke-width="1.2" opacity="0.65"/>
+  <!-- Line 1 (tilted: y = 75.8 - 0.1*x) with exact analytical ray intersections A', B', C', D' -->
+  <line x1="70" y1="68.8" x2="210" y2="54.8" stroke="#22D3EE" stroke-width="1.8"/>
+  <circle cx="81.1" cy="67.7" r="3.3" fill="#22D3EE"/>
+  <circle cx="111.7" cy="64.6" r="3.3" fill="#22D3EE"/>
+  <circle cx="140.9" cy="61.7" r="3.3" fill="#22D3EE"/>
+  <circle cx="176.3" cy="58.2" r="3.3" fill="#22D3EE"/>
+  <text x="182" y="48" fill="#22D3EE" font-size="9.5" font-family="monospace">A', B', C', D'</text>
+  <!-- Line 2 (horizontal, y = 95) -->
   <line x1="90" y1="95" x2="335" y2="95" stroke="#FBBF24" stroke-width="1.8"/>
   <circle cx="100" cy="95" r="3.5" fill="#FBBF24"/>
   <circle cx="155" cy="95" r="3.5" fill="#FBBF24"/>
@@ -72,7 +72,7 @@ private val CROSS_RATIO_SVG = """
   <text x="151" y="111" fill="#FBBF24" font-size="10" font-family="monospace">B</text>
   <text x="211" y="111" fill="#FBBF24" font-size="10" font-family="monospace">C</text>
   <text x="296" y="111" fill="#FBBF24" font-size="10" font-family="monospace">D</text>
-  <text x="235" y="83" fill="#10B981" font-size="10" font-family="monospace">CR(A,B;C,D) = CR(A',B';C',D')</text>
+  <text x="350" y="79" text-anchor="end" fill="#10B981" font-size="9" font-family="monospace">CR(A,B;C,D) = CR(A',B';C',D')</text>
 </svg>
 """.trimIndent()
 
@@ -153,21 +153,21 @@ Using the cross-product trick \(\tilde{\mathbf{x}}_i' \times (H\tilde{\mathbf{x}
         ),
         TextbookBlock.Equation(
             latex = """\begin{bmatrix} -x_i & -y_i & -1 & 0 & 0 & 0 & x_i' x_i & x_i' y_i & x_i' \\ 0 & 0 & 0 & -x_i & -y_i & -1 & y_i' x_i & y_i' y_i & y_i' \end{bmatrix} \mathbf{h} = \mathbf{0}""",
-            caption = """Two DLT rows per correspondence. Stacking \(N \ge 4\) pairs gives \(A \in \mathbb{R}^{2N\times 9}\); the unit right singular vector of \(A\) with smallest singular value (smallest eigenvector of \(A^\top A\)) minimizes \(\|A\mathbf{h}\|^2\)."""
+            caption = """Two DLT rows per correspondence. Stacking \(N \ge 4\) pairs gives \(A \in \mathbb{R}^{2N\times 9}\); the unit right singular vector of \(A\) with smallest singular value minimizes \(\|A\mathbf{h}\|^2\)."""
         ),
         TextbookBlock.Callout(
             kind = CalloutKind.HARDWARE,
             title = "Why Raw DLT Fails Without Hartley (1997) Normalization",
-            body = """Look at the entries inside one DLT row when coordinates are raw image pixels (\(x' \approx 1000\)): the matrix mixes \(O(1)\) entries (`-1`) with \(O(10^6)\) entries (`x'x`)! That forces \(A^\top A\) to have condition numbers around \(10^{10}\text{–}10^{12}\), making raw DLT hyper-sensitive to 1-pixel corner jitter.
+            body = """Look at the entries inside one DLT row when coordinates are raw image pixels (\(x' \approx 1000\)): the matrix mixes \(O(1)\) entries (`-1`) with \(O(10^6)\) entries (`x'x`)! That forces raw DLT to have massive condition numbers, making it hyper-sensitive to 1-pixel corner jitter.
 
-**Hartley Isotropic Normalization** translates each point set to mean \((0,0)\) and scales it to mean radius \(\sqrt{2}\) via \(T_{\text{src}}, T_{\text{dst}}\), solves \(\tilde{A}\tilde{\mathbf{h}} = \mathbf{0}\) in clean \(O(1)\) coordinates, and transforms back: \(H = T_{\text{dst}}^{-1}\tilde{H}T_{\text{src}}\). Condition number drops by **4–5 orders of magnitude** instantly!"""
+**Hartley Isotropic Normalization** translates each point set to mean \((0,0)\) and scales it to mean radius \(\sqrt{2}\) via \(T_{\text{src}}, T_{\text{dst}}\), solves \(\tilde{A}\tilde{\mathbf{h}} = \mathbf{0}\) via direct thin SVD in clean \(O(1)\) coordinates, and transforms back: \(H = T_{\text{dst}}^{-1}\tilde{H}T_{\text{src}}\). Condition number drops by **4–5 orders of magnitude** instantly!"""
         ),
         TextbookBlock.LabCheckpoint(
             title = "Drag 4 Corners, Watch Vanishing Lines, Cross-Ratio & Hartley Conditioning",
-            prompt = """Open the **Projective Sandbox**! Drag any of the 4 glowing quad corners into steep perspective:
+            prompt = """Open the **Sandbox** tab! Drag any of the 4 glowing quad corners into steep perspective:
 • Watch opposite edges converge at **vanishing points \(v_1, v_2\)** defining the dashed red **horizon line \(\mathbf{l}_\infty\)**.
-• Check the **Cross-Ratio meter**: the Euclidean length ratio `|AB|/|BC|` swings wildly, while `CR(A,B;C,D)` stays locked at `1.3333`!
-• Compare **Raw DLT \(\kappa\)** (\(\sim 10^5\)) vs. **Hartley Normalized \(\kappa\)** (\(\sim 10^1\)), and toggle the **3D AR Cube**!""",
+• Check the **Cross-Ratio meter**: the Euclidean length ratio `|AB|/|BC|` swings wildly, while `CR(A,B;C,D)` stays locked at `1.5000`!
+• Compare **Raw DLT \(\kappa\)** vs. **Hartley Normalized \(\kappa\)**, and toggle **AR 3D Cube**!""",
             buttonLabel = "Launch Projective Sandbox",
             targetLabKey = "sandbox"
         ),
@@ -175,7 +175,7 @@ Using the cross-product trick \(\tilde{\mathbf{x}}_i' \times (H\tilde{\mathbf{x}
         // 7.4
         TextbookBlock.Heading("7.4", "Recovering 6-DOF Pose T_CW ∈ SE(3) from a Calibrated Homography"),
         TextbookBlock.Prose(
-            """Here is where Track 1's Lie theory (\(SO(3)\)) and Track 2's projective geometry click together! Suppose we know our camera's intrinsic matrix \(K\) (from Chapter 6) and compute the planar homography \(H\) mapping a flat rectangle of known aspect ratio on \(Z_W = 0\) into the image. Can we recover the **full 6-DOF 3D pose** \(T_{CW} = [R_{CW}\mid\mathbf{t}_{CW}] \in SE(3)\)? Yes—in closed form!"""
+            """Here is where Track 1's Lie theory (\(SO(3)\)) and Track 2's projective geometry click together! Suppose we know our camera's intrinsic matrix \(K\) (from Chapter 6) and compute the planar homography \(H_{\text{plane}}\) mapping a flat rectangle of known aspect ratio on \(Z_W = 0\) into the image (so its inverse \(H_{\text{rect}} = H_{\text{plane}}^{-1}\) rectifies oblique photo pixels back to the fronto-parallel plane). Can we recover the **full 6-DOF 3D pose** \(T_{CW} = [R_{CW}\mid\mathbf{t}_{CW}] \in SE(3)\)? Yes—in closed form!"""
         ),
         TextbookBlock.Equation(
             latex = """M \triangleq K^{-1} H = \lambda \begin{bmatrix} \mathbf{r}_1 & \mathbf{r}_2 & \mathbf{t}_{CW} \end{bmatrix}, \qquad \lambda = \frac{\|\mathbf{m}_1\| + \|\mathbf{m}_2\|}{2}, \qquad \mathbf{r}_3 = \mathbf{r}_1 \times \mathbf{r}_2""",
@@ -203,9 +203,9 @@ Using the cross-product trick \(\tilde{\mathbf{x}}_i' \times (H\tilde{\mathbf{x}
         ),
         TextbookBlock.LabCheckpoint(
             title = "Scan a Tilted Book & Drop a 3D AR Cube Onto It with Camera2",
-            prompt = """Open the **Rectify & AR** lab! Point your OnePlus 13S at **any angled flat rectangle** (a book, sheet of A4 paper, laptop screen, or coaster), tap **Freeze Frame**, and drag the 4 handles onto its corners:
-• View **AR 3D Cube Overlay**: see a 3D wireframe cube + RGB XYZ triad stand straight out of the physical book using your phone's real \(K\) and \(K^{-1}H \to SE(3)\)!
-• Switch to **Bird's-Eye Rectified Scan**: watch inverse bilinear warping \(\mathbf{u}_{\text{src}} = H^{-1}\mathbf{u}_{\text{dst}}\) flatten your oblique photo into a fronto-parallel top-down scan!""",
+            prompt = """Open the **Rectify & AR** tab! Point your phone at **any angled flat rectangle** (a book, sheet of A4 paper, laptop screen, or coaster), tap **Freeze Frame for 4-Corner Homography**, and drag the 4 handles onto its corners:
+• View **AR 3D Cube**: see a 3D wireframe cube + RGB XYZ triad stand straight out of the physical book using your phone's real \(K\) and \(K^{-1}H_{\text{plane}} \to SE(3)\)!
+• Switch to **Rectified Scan**: watch backward bilinear sampling \(\tilde{\mathbf{u}}_{\text{src}} \sim H_{\text{rect}}^{-1}\tilde{\mathbf{u}}_{\text{dst}} = H_{\text{plane}}\tilde{\mathbf{u}}_{\text{dst}}\) flatten your oblique photo into a fronto-parallel top-down scan!""",
             buttonLabel = "Launch Rectify & AR Camera Lab",
             targetLabKey = "rectify_ar"
         )
@@ -216,7 +216,7 @@ Using the cross-product trick \(\tilde{\mathbf{x}}_i' \times (H\tilde{\mathbf{x}
             answer = """Because homogeneous coordinates are equivalent under any non-zero scalar multiple (\(\lambda H\) produces the exact same pixel mapping as \(H\)), removing 1 DOF (\(9 - 1 = 8\)). If 3 of the 4 points lie on a single line, those 3 points constrain only that 1D line and leave the homography under-determined (rank of \(A\) drops below 8), so no unique solution exists."""
         ),
         SelfCheckQuestion(
-            question = """When rectifying a photo into a bird's-eye bitmap, why do we loop over **destination** pixels and map backward with \(\mathbf{u}_{\text{src}} = H^{-1}\mathbf{u}_{\text{dst}}\), instead of looping over source pixels and splatting forward with \(H\mathbf{u}_{\text{src}}\)?""",
+            question = """When rectifying a photo via \(H_{\text{rect}} = H_{\text{plane}}^{-1}\) into a bird's-eye bitmap, why do we loop over **destination** pixels and map backward with \(\tilde{\mathbf{u}}_{\text{src}} \sim H_{\text{rect}}^{-1}\tilde{\mathbf{u}}_{\text{dst}} = H_{\text{plane}}\tilde{\mathbf{u}}_{\text{dst}}\), instead of splatting forward from source pixels?""",
             answer = """Forward splatting leaves ugly black **holes** (cracks) wherever the image stretches under perspective (nearby pixels in the source map multiple pixels apart in the destination) and requires messy irregular interpolation. Backward (inverse) mapping guarantees **every single destination pixel** samples a clean bilinear interpolation of its exact 4 neighboring source pixels!"""
         ),
         SelfCheckQuestion(

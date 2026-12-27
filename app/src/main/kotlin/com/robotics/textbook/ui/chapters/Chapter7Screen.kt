@@ -79,6 +79,8 @@ import com.robotics.textbook.ui.components.LatexFormulaCard
 import com.robotics.textbook.ui.theme.LabColors
 import com.robotics.textbook.ui.theme.LabIcons
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlin.math.PI
 import kotlin.math.abs
@@ -123,7 +125,6 @@ fun Chapter7Screen(onBack: () -> Unit) {
 
     // --- Tab 3: Camera2 Rectify & AR State ---
     val cameraController = remember { Camera2Controller(context) }
-    val camTelemetry by cameraController.telemetry.collectAsState()
     var hasCameraPerm by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
@@ -176,7 +177,6 @@ fun Chapter7Screen(onBack: () -> Unit) {
 
             Chapter7Tab.RECTIFY_AR -> RectifyAndArCameraLab(
                 controller = cameraController,
-                telemetry = camTelemetry,
                 hasPermission = hasCameraPerm,
                 onRequestPermission = { permissionLauncher.launch(Manifest.permission.CAMERA) }
             )
@@ -444,18 +444,25 @@ private fun ProjectiveSandboxView(
 @Composable
 private fun RectifyAndArCameraLab(
     controller: Camera2Controller,
-    telemetry: com.robotics.textbook.camera.CameraTelemetry,
     hasPermission: Boolean,
     onRequestPermission: () -> Unit
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
-    val profile = controller.profile
+    LaunchedEffect(controller) {
+        controller.ensureProfileLoaded()
+    }
+    val profile by controller.profileState.collectAsState()
+    val isStreaming by remember(controller) {
+        controller.telemetry.map { it.streaming }.distinctUntilChanged()
+    }.collectAsState(initial = false)
 
     var textureViewRef by remember { mutableStateOf<TextureView?>(null) }
     var surfaceTexRef by remember { mutableStateOf<SurfaceTexture?>(null) }
 
     var frozenBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var rectifiedBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    val frozenImageBitmap = remember(frozenBitmap) { frozenBitmap?.asImageBitmap() }
+    val rectifiedImageBitmap = remember(rectifiedBitmap) { rectifiedBitmap?.asImageBitmap() }
     var rectifyMode by remember { mutableStateOf(RectifyMode.AR_OVERLAY) }
     var aspect by remember { mutableStateOf(PlaneAspect.A4) }
 
@@ -565,9 +572,12 @@ private fun RectifyAndArCameraLab(
                             surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                                 override fun onSurfaceTextureAvailable(surface: SurfaceTexture, w: Int, h: Int) {
                                     surfaceTexRef = surface
+                                    setTransform(controller.profile.centerCropTransformMatrix(w, h))
                                     controller.start(surface)
                                 }
-                                override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, w: Int, h: Int) = Unit
+                                override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, w: Int, h: Int) {
+                                    setTransform(controller.profile.centerCropTransformMatrix(w, h))
+                                }
                                 override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
                                     surfaceTexRef = null
                                     controller.stop()
@@ -601,7 +611,7 @@ private fun RectifyAndArCameraLab(
                         controller.stop()
                     }
                 },
-                enabled = telemetry.streaming,
+                enabled = isStreaming,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = LabColors.Accent, contentColor = LabColors.Background)
@@ -673,12 +683,14 @@ private fun RectifyAndArCameraLab(
                             )
                         }
                 ) {
-                    Image(
-                        bitmap = frozenBitmap!!.asImageBitmap(),
-                        contentDescription = "Captured plane",
-                        contentScale = ContentScale.FillBounds,
-                        modifier = Modifier.fillMaxSize()
-                    )
+                    frozenImageBitmap?.let { imgBmp ->
+                        Image(
+                            bitmap = imgBmp,
+                            contentDescription = "Captured plane",
+                            contentScale = ContentScale.FillBounds,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
 
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val sx = size.width / bmpW.toFloat()
@@ -741,10 +753,10 @@ private fun RectifyAndArCameraLab(
                         .padding(8.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    val rectBmp = rectifiedBitmap
-                    if (rectBmp != null) {
+                    val rectImg = rectifiedImageBitmap
+                    if (rectImg != null) {
                         Image(
-                            bitmap = rectBmp.asImageBitmap(),
+                            bitmap = rectImg,
                             contentDescription = "Rectified top-down scan",
                             contentScale = ContentScale.Fit,
                             modifier = Modifier.fillMaxSize()

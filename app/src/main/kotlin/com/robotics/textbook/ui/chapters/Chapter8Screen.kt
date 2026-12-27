@@ -51,6 +51,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
@@ -68,7 +69,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.robotics.textbook.camera.Camera2Controller
-import com.robotics.textbook.camera.CameraTelemetry
 import com.robotics.textbook.math.CalibrationLmResult
 import com.robotics.textbook.math.CameraCalibration
 import com.robotics.textbook.math.CameraIntrinsics
@@ -89,11 +89,16 @@ import com.robotics.textbook.ui.theme.LabColors
 import com.robotics.textbook.ui.theme.LabIcons
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
+
+private const val MAX_CALIB_VIEWS = 15
+private const val MAX_ROT_PAIRS = 12
 
 private enum class Chapter8Tab(val label: String) {
     READ("Read"),
@@ -126,8 +131,7 @@ private data class SandboxRunState(
 )
 
 private data class PureRotPairRecord(
-    val ransac: RansacHomographyResult,
-    val previewBitmap: Bitmap
+    val ransac: RansacHomographyResult
 )
 
 @Composable
@@ -136,7 +140,6 @@ fun Chapter8Screen(onBack: () -> Unit) {
     var activeTab by remember { mutableStateOf(Chapter8Tab.READ) }
 
     val cameraController = remember { Camera2Controller(context) }
-    val camTelemetry by cameraController.telemetry.collectAsState()
     var hasCameraPerm by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
@@ -182,7 +185,6 @@ fun Chapter8Screen(onBack: () -> Unit) {
             Chapter8Tab.SANDBOX -> VirtualCalibrationRigSandbox(resetTrigger = sandboxResetTrigger)
             Chapter8Tab.CAMERA_LAB -> LiveCalibrationCameraLab(
                 controller = cameraController,
-                telemetry = camTelemetry,
                 hasPermission = hasCameraPerm,
                 onRequestPermission = { permissionLauncher.launch(Manifest.permission.CAMERA) }
             )
@@ -441,7 +443,7 @@ private fun VirtualCalibrationRigSandbox(resetTrigger: Int) {
                     )?.first
                     if (v != null) {
                         isDegeneratePreset = false
-                        capturedViews = capturedViews + v
+                        capturedViews = (capturedViews + v).takeLast(MAX_CALIB_VIEWS)
                     }
                 },
                 modifier = Modifier.weight(1f),
@@ -615,13 +617,18 @@ private fun LmSparkline(history: List<Double>) {
 @Composable
 private fun LiveCalibrationCameraLab(
     controller: Camera2Controller,
-    telemetry: CameraTelemetry,
     hasPermission: Boolean,
     onRequestPermission: () -> Unit
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
-    val profile = controller.profile
+    LaunchedEffect(controller) {
+        controller.ensureProfileLoaded()
+    }
+    val profile by controller.profileState.collectAsState()
+    val isStreaming by remember(controller) {
+        controller.telemetry.map { it.streaming }.distinctUntilChanged()
+    }.collectAsState(initial = false)
 
     var mode by remember { mutableStateOf(LiveCalibMode.ANY_PLANE) }
     var textureViewRef by remember { mutableStateOf<TextureView?>(null) }
@@ -629,6 +636,7 @@ private fun LiveCalibrationCameraLab(
 
     // --- Shared Frozen-Frame State for Any Plane & Checkerboard ---
     var frozenBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    val frozenImageBitmap = remember(frozenBitmap) { frozenBitmap?.asImageBitmap() }
     var frozenGray by remember { mutableStateOf<GrayImage?>(null) }
     var dragCorners by remember {
         mutableStateOf(listOf(Vec2(0.22, 0.24), Vec2(0.78, 0.24), Vec2(0.82, 0.76), Vec2(0.18, 0.76)))
@@ -650,10 +658,10 @@ private fun LiveCalibrationCameraLab(
     var checkerLm by remember { mutableStateOf<CalibrationLmResult?>(null) }
 
     // --- Mode 3: Pure Rotation Feature Self-Calibration ---
-    var anchorBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var anchorGray by remember { mutableStateOf<GrayImage?>(null) }
     var anchorFeatures by remember { mutableStateOf<List<Vec2>>(emptyList()) }
     var rotPairs by remember { mutableStateOf<List<PureRotPairRecord>>(emptyList()) }
+    var latestPairPreviewBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
     var pureRotResult by remember { mutableStateOf<PureRotationCalibrationResult?>(null) }
     var isProcessingRot by remember { mutableStateOf(false) }
     var rotStatusMsg by remember { mutableStateOf<String?>(null) }
@@ -664,6 +672,7 @@ private fun LiveCalibrationCameraLab(
     val rotH = 400
     val factoryK600 = remember(profile) { profile.intrinsicsForDisplay(captureW, captureH) }
     val factoryK300 = remember(profile) { profile.intrinsicsForDisplay(rotW, rotH) }
+    val factoryDistDisplay = remember(profile) { profile.distortionForDisplay() }
 
     // Stream live Camera2 whenever we are NOT reviewing a frozen frame (in Pure Rotation, always stream live preview!)
     val shouldStreamCamera = hasPermission && (mode == LiveCalibMode.PURE_ROTATION || frozenBitmap == null)
@@ -686,48 +695,69 @@ private fun LiveCalibrationCameraLab(
         }
     }
 
+    // Structured grayscale conversion tied to (frozenBitmap, mode) so Retake/mode switch cancels stale work
+    LaunchedEffect(frozenBitmap, mode) {
+        val bmp = frozenBitmap
+        if (bmp == null || mode != LiveCalibMode.CHECKERBOARD) {
+            frozenGray = null
+            snappedCorners = null
+        } else {
+            frozenGray = withContext(Dispatchers.Default) {
+                val w = bmp.width
+                val h = bmp.height
+                val px = IntArray(w * h)
+                bmp.getPixels(px, 0, w, 0, 0, w, h)
+                GrayImage.fromArgbPixels(px, w, h)
+            }
+        }
+    }
+
     // Auto-snap checkerboard interior corners off the main thread whenever handles settle
     LaunchedEffect(mode, frozenGray, dragCorners, checkerGrid, activeHandle) {
         val gray = frozenGray
         if (mode == LiveCalibMode.CHECKERBOARD && gray != null && activeHandle == -1) {
             delay(80)
             isSnapping = true
-            val outerPx = dragCorners.map { Vec2(it.x * gray.width, it.y * gray.height) }
-            snappedCorners = withContext(Dispatchers.Default) {
-                ImageFeatures.refineCheckerboardCorners(
-                    img = gray,
-                    outerCornersPx = outerPx,
-                    cols = checkerGrid.cols,
-                    rows = checkerGrid.rows,
-                    squareSize = 1.0,
-                    searchRadius = 10,
-                    subPixRadius = 4
-                )
+            try {
+                val outerPx = dragCorners.map { Vec2(it.x * gray.width, it.y * gray.height) }
+                snappedCorners = withContext(Dispatchers.Default) {
+                    ImageFeatures.refineCheckerboardCorners(
+                        img = gray,
+                        outerCornersPx = outerPx,
+                        cols = checkerGrid.cols,
+                        rows = checkerGrid.rows,
+                        squareSize = 1.0,
+                        searchRadius = 10,
+                        subPixRadius = 4
+                    )
+                }
+            } finally {
+                isSnapping = false
             }
-            isSnapping = false
         }
     }
 
-    // Recompute Any-Plane calibration whenever views change
+    // Recompute Any-Plane calibration whenever views change (return results to Main before writing Compose state)
     LaunchedEffect(anyPlaneViews) {
         if (anyPlaneViews.size < 3) {
             anyPlaneZhang = null
             anyPlaneLm = null
         } else {
-            withContext(Dispatchers.Default) {
-                val z = CameraCalibration.solveZhangClosedForm(anyPlaneViews, captureW, captureH, zeroSkew = true)
-                val lm = if (z != null && !z.isDegenerate) {
+            val (z, lm) = withContext(Dispatchers.Default) {
+                val solvedZ = CameraCalibration.solveZhangClosedForm(anyPlaneViews, captureW, captureH, zeroSkew = true)
+                val solvedLm = if (solvedZ != null && !solvedZ.isDegenerate) {
                     CameraCalibration.refineLevenbergMarquardt(
                         views = anyPlaneViews,
-                        initialIntrinsics = z.intrinsics,
-                        initialPoses = z.poses,
+                        initialIntrinsics = solvedZ.intrinsics,
+                        initialPoses = solvedZ.poses,
                         refineDistortion = false,
                         maxIterations = 25
                     )
                 } else null
-                anyPlaneZhang = z
-                anyPlaneLm = lm
+                solvedZ to solvedLm
             }
+            anyPlaneZhang = z
+            anyPlaneLm = lm
         }
     }
 
@@ -737,20 +767,21 @@ private fun LiveCalibrationCameraLab(
             checkerZhang = null
             checkerLm = null
         } else {
-            withContext(Dispatchers.Default) {
-                val z = CameraCalibration.solveZhangClosedForm(checkerViews, captureW, captureH, zeroSkew = true)
-                val lm = if (z != null && !z.isDegenerate) {
+            val (z, lm) = withContext(Dispatchers.Default) {
+                val solvedZ = CameraCalibration.solveZhangClosedForm(checkerViews, captureW, captureH, zeroSkew = true)
+                val solvedLm = if (solvedZ != null && !solvedZ.isDegenerate) {
                     CameraCalibration.refineLevenbergMarquardt(
                         views = checkerViews,
-                        initialIntrinsics = z.intrinsics,
-                        initialPoses = z.poses,
+                        initialIntrinsics = solvedZ.intrinsics,
+                        initialPoses = solvedZ.poses,
                         refineDistortion = true,
                         maxIterations = 30
                     )
                 } else null
-                checkerZhang = z
-                checkerLm = lm
+                solvedZ to solvedLm
             }
+            checkerZhang = z
+            checkerLm = lm
         }
     }
 
@@ -908,9 +939,12 @@ private fun LiveCalibrationCameraLab(
                             surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                                 override fun onSurfaceTextureAvailable(surface: SurfaceTexture, w: Int, h: Int) {
                                     surfaceTexRef = surface
+                                    setTransform(controller.profile.centerCropTransformMatrix(w, h))
                                     controller.start(surface)
                                 }
-                                override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, w: Int, h: Int) = Unit
+                                override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, w: Int, h: Int) {
+                                    setTransform(controller.profile.centerCropTransformMatrix(w, h))
+                                }
                                 override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
                                     surfaceTexRef = null
                                     controller.stop()
@@ -952,22 +986,26 @@ private fun LiveCalibrationCameraLab(
                             isProcessingRot = true
                             rotStatusMsg = "Detecting Shi-Tomasi corners..."
                             scope.launch {
-                                val (gray, feats) = withContext(Dispatchers.Default) {
-                                    val px = IntArray(rotW * rotH)
-                                    bmp.getPixels(px, 0, rotW, 0, 0, rotW, rotH)
-                                    val g = GrayImage.fromArgbPixels(px, rotW, rotH)
-                                    val f = ImageFeatures.detectShiTomasiCorners(g, maxCorners = 200, minDistance = 10)
-                                    g to f
+                                try {
+                                    val (gray, feats) = withContext(Dispatchers.Default) {
+                                        val px = IntArray(rotW * rotH)
+                                        bmp.getPixels(px, 0, rotW, 0, 0, rotW, rotH)
+                                        val g = GrayImage.fromArgbPixels(px, rotW, rotH)
+                                        val f = ImageFeatures.detectShiTomasiCorners(g, maxCorners = 200, minDistance = 10)
+                                        g to f
+                                    }
+                                    anchorGray = gray
+                                    anchorFeatures = feats
+                                    rotPairs = emptyList()
+                                    latestPairPreviewBitmap = null
+                                    rotStatusMsg = "Anchor locked with ${feats.size} Shi-Tomasi corners. Now rotate 12°–25° in place!"
+                                } finally {
+                                    bmp.recycle()
+                                    isProcessingRot = false
                                 }
-                                anchorBitmap = bmp
-                                anchorGray = gray
-                                anchorFeatures = feats
-                                rotPairs = emptyList()
-                                rotStatusMsg = "Anchor locked with ${feats.size} Shi-Tomasi corners. Now rotate 12°–25° in place!"
-                                isProcessingRot = false
                             }
                         },
-                        enabled = telemetry.streaming && !isProcessingRot,
+                        enabled = isStreaming && !isProcessingRot,
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(10.dp),
                         colors = ButtonDefaults.buttonColors(
@@ -987,25 +1025,30 @@ private fun LiveCalibrationCameraLab(
                             isProcessingRot = true
                             rotStatusMsg = "Matching ZNCC patches & running RANSAC..."
                             scope.launch {
-                                val (ransac, matchCount) = withContext(Dispatchers.Default) {
-                                    val px = IntArray(rotW * rotH)
-                                    bmp.getPixels(px, 0, rotW, 0, 0, rotW, rotH)
-                                    val gB = GrayImage.fromArgbPixels(px, rotW, rotH)
-                                    val ptsB = ImageFeatures.detectShiTomasiCorners(gB, maxCorners = 200, minDistance = 10)
-                                    val matches = ImageFeatures.matchFeaturesZncc(aGray, aFeats, gB, ptsB, maxDispPx = 110.0)
-                                    val r = ImageFeatures.estimateHomographyRansac(matches, inlierThreshPx = 2.8)
-                                    r to matches.size
+                                try {
+                                    val (ransac, matchCount) = withContext(Dispatchers.Default) {
+                                        val px = IntArray(rotW * rotH)
+                                        bmp.getPixels(px, 0, rotW, 0, 0, rotW, rotH)
+                                        val gB = GrayImage.fromArgbPixels(px, rotW, rotH)
+                                        val ptsB = ImageFeatures.detectShiTomasiCorners(gB, maxCorners = 200, minDistance = 10)
+                                        val matches = ImageFeatures.matchFeaturesZncc(aGray, aFeats, gB, ptsB, maxDispPx = 110.0)
+                                        val r = ImageFeatures.estimateHomographyRansac(matches, inlierThreshPx = 2.8)
+                                        r to matches.size
+                                    }
+                                    if (ransac != null && ransac.inliers.size >= 12) {
+                                        rotPairs = (rotPairs + PureRotPairRecord(ransac)).takeLast(MAX_ROT_PAIRS)
+                                        latestPairPreviewBitmap = bmp.asImageBitmap()
+                                        rotStatusMsg = "Pair #${rotPairs.size}: ${ransac.inliers.size}/$matchCount RANSAC inliers (RMS ${"%.2f".format(ransac.rmsInlierErrorPx)} px)"
+                                    } else {
+                                        bmp.recycle()
+                                        rotStatusMsg = "Only ${ransac?.inliers?.size ?: 0} inliers (from $matchCount matches). Rotate slightly less (12°–20°) with more scene texture."
+                                    }
+                                } finally {
+                                    isProcessingRot = false
                                 }
-                                if (ransac != null && ransac.inliers.size >= 12) {
-                                    rotPairs = rotPairs + PureRotPairRecord(ransac, bmp)
-                                    rotStatusMsg = "Pair #${rotPairs.size}: ${ransac.inliers.size}/$matchCount RANSAC inliers (RMS ${"%.2f".format(ransac.rmsInlierErrorPx)} px)"
-                                } else {
-                                    rotStatusMsg = "Only ${ransac?.inliers?.size ?: 0} inliers (from $matchCount matches). Rotate slightly less (12°–20°) with more scene texture."
-                                }
-                                isProcessingRot = false
                             }
                         },
-                        enabled = telemetry.streaming && anchorGray != null && !isProcessingRot,
+                        enabled = isStreaming && anchorGray != null && !isProcessingRot,
                         modifier = Modifier.weight(1.2f),
                         shape = RoundedCornerShape(10.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = LabColors.Success, contentColor = LabColors.Background)
@@ -1014,7 +1057,7 @@ private fun LiveCalibrationCameraLab(
                     }
                 }
             } else {
-                // Freeze button for Any Plane / Checkerboard
+                // Freeze button for Any Plane / Checkerboard (grayscale conversion handled by LaunchedEffect(frozenBitmap, mode))
                 Button(
                     onClick = {
                         val tv = textureViewRef ?: return@Button
@@ -1022,17 +1065,8 @@ private fun LiveCalibrationCameraLab(
                         frozenBitmap = bmp
                         snappedCorners = null
                         controller.stop()
-                        if (mode == LiveCalibMode.CHECKERBOARD) {
-                            scope.launch {
-                                frozenGray = withContext(Dispatchers.Default) {
-                                    val px = IntArray(captureW * captureH)
-                                    bmp.getPixels(px, 0, captureW, 0, 0, captureW, captureH)
-                                    GrayImage.fromArgbPixels(px, captureW, captureH)
-                                }
-                            }
-                        }
                     },
-                    enabled = telemetry.streaming,
+                    enabled = isStreaming,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = LabColors.Accent, contentColor = LabColors.Background)
@@ -1087,9 +1121,9 @@ private fun LiveCalibrationCameraLab(
                         )
                     }
             ) {
-                frozenBitmap?.let { bmp ->
+                frozenImageBitmap?.let { imgBmp ->
                     Image(
-                        bitmap = bmp.asImageBitmap(),
+                        bitmap = imgBmp,
                         contentDescription = "Frozen calibration frame",
                         contentScale = ContentScale.FillBounds,
                         modifier = Modifier.fillMaxSize()
@@ -1169,14 +1203,14 @@ private fun LiveCalibrationCameraLab(
                             val hh = planeAspect.h * 0.5
                             val planePts = listOf(Vec2(-hw, -hh), Vec2(hw, -hh), Vec2(hw, hh), Vec2(-hw, hh))
                             val imgPts = dragCorners.map { Vec2(it.x * captureW, it.y * captureH) }
-                            anyPlaneViews = anyPlaneViews + PlanarCalibrationView(planePts, imgPts)
+                            anyPlaneViews = (anyPlaneViews + PlanarCalibrationView(planePts, imgPts)).takeLast(MAX_CALIB_VIEWS)
                         } else {
                             val snapped = snappedCorners
                             if (snapped != null && snapped.size == checkerGrid.cols * checkerGrid.rows) {
-                                checkerViews = checkerViews + PlanarCalibrationView(
+                                checkerViews = (checkerViews + PlanarCalibrationView(
                                     planePoints = snapped.map { it.gridCoord },
                                     imagePoints = snapped.map { it.refinedPx }
-                                )
+                                )).takeLast(MAX_CALIB_VIEWS)
                             }
                         }
                         frozenBitmap = null
@@ -1208,7 +1242,7 @@ private fun LiveCalibrationCameraLab(
                     zhang = anyPlaneZhang,
                     lm = anyPlaneLm,
                     factoryK = factoryK600,
-                    factoryDist = profile.factoryDistortion,
+                    factoryDist = factoryDistDisplay,
                     showDistortion = false,
                     onClear = { anyPlaneViews = emptyList() }
                 )
@@ -1221,7 +1255,7 @@ private fun LiveCalibrationCameraLab(
                     zhang = checkerZhang,
                     lm = checkerLm,
                     factoryK = factoryK600,
-                    factoryDist = profile.factoryDistortion,
+                    factoryDist = factoryDistDisplay,
                     showDistortion = true,
                     onClear = { checkerViews = emptyList() }
                 )
@@ -1230,7 +1264,8 @@ private fun LiveCalibrationCameraLab(
             LiveCalibMode.PURE_ROTATION -> {
                 // Show latest matched feature flow overlay if available
                 val latestPair = rotPairs.lastOrNull()
-                if (latestPair != null) {
+                val latestPreview = latestPairPreviewBitmap
+                if (latestPair != null && latestPreview != null) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1239,7 +1274,7 @@ private fun LiveCalibrationCameraLab(
                             .border(1.dp, LabColors.Success.copy(alpha = 0.6f), RoundedCornerShape(14.dp))
                     ) {
                         Image(
-                            bitmap = latestPair.previewBitmap.asImageBitmap(),
+                            bitmap = latestPreview,
                             contentDescription = "RANSAC inlier feature tracks",
                             contentScale = ContentScale.FillBounds,
                             modifier = Modifier.fillMaxSize()
@@ -1313,10 +1348,10 @@ private fun LiveCalibrationCameraLab(
                     if (rotPairs.isNotEmpty() || anchorGray != null) {
                         OutlinedButton(
                             onClick = {
-                                anchorBitmap = null
                                 anchorGray = null
                                 anchorFeatures = emptyList()
                                 rotPairs = emptyList()
+                                latestPairPreviewBitmap = null
                                 pureRotResult = null
                                 rotStatusMsg = null
                             },

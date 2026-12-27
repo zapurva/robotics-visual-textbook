@@ -121,7 +121,7 @@ object CameraCalibration {
         }
 
         val dim = if (zeroSkew) 5 else 6
-        val vtv = Array(dim) { DoubleArray(dim) }
+        val vRows = ArrayList<DoubleArray>(2 * normHomographies.size)
 
         fun vRowFull(h: Mat3, p: Int, q: Int): DoubleArray {
             val hp = when (p) { 0 -> h.col0(); 1 -> h.col1(); else -> h.col2() }
@@ -151,30 +151,30 @@ object CameraCalibration {
             val r1 = packRow(v12)
             val r2 = packRow(diff)
 
-            // Normalize each constraint row so views at different distances have equal influence
-            val n1 = sqrt(r1.sumOf { it * it }).coerceAtLeast(1e-12)
-            val n2 = sqrt(r2.sumOf { it * it }).coerceAtLeast(1e-12)
+            // Jointly normalize (r1, r2) by the view's max row norm so different camera distances
+            // have equal influence WITHOUT amplifying pure O(eps) noise in r1 on fronto-parallel views
+            val n1 = sqrt(r1.sumOf { it * it })
+            val n2 = sqrt(r2.sumOf { it * it })
+            val viewNorm = max(n1, n2).coerceAtLeast(1e-12)
             for (k in 0 until dim) {
-                r1[k] /= n1
-                r2[k] /= n2
+                r1[k] /= viewNorm
+                r2[k] /= viewNorm
             }
 
-            for (a in 0 until dim) {
-                for (b in a until dim) {
-                    vtv[a][b] += r1[a] * r1[b] + r2[a] * r2[b]
-                }
-            }
+            vRows.add(r1)
+            vRows.add(r2)
         }
-        for (a in 0 until dim) for (b in 0 until a) vtv[a][b] = vtv[b][a]
 
-        val eigen = LinearAlgebra.jacobiSymmetricEigen(vtv, maxSweeps = 60)
-        val bVec = eigen.smallestEigenvector()
-        val eigMin = eigen.minEigenvalue().coerceAtLeast(0.0)
-        val eigSecondMin = eigen.secondMinEigenvalue().coerceAtLeast(0.0)
-        val eigMax = eigen.maxEigenvalue().coerceAtLeast(1e-15)
-        val cond = if (eigSecondMin > 1e-14 * eigMax) sqrt(eigMax / eigSecondMin) else 1e9
+        val svd = LinearAlgebra.svdThin(vRows.toTypedArray(), maxSweeps = 60)
+        val bVec = svd.smallestRightSingularVector()
+        val sMin = svd.minSingularValue()
+        val sSecondMin = svd.secondMinSingularValue()
+        val sMax = svd.maxSingularValue().coerceAtLeast(1e-15)
+        val eigMin = sMin * sMin
+        val eigSecondMin = sSecondMin * sSecondMin
+        val cond = svd.homogeneousConditionNumber()
         // Degenerate if the second-smallest singular value is near zero (rank deficiency >= 2, e.g. parallel planes)
-        val isDegenerate = eigSecondMin < 1e-6 * eigMax || cond > 250.0
+        val isDegenerate = sSecondMin < 1e-3 * sMax || cond > 250.0
 
         var b11: Double
         var b12: Double
@@ -480,8 +480,14 @@ object CameraCalibration {
 
                 val candIntr = CameraIntrinsics(candFx, candFy, candCx, candCy, initialIntrinsics.width, initialIntrinsics.height)
                 val candDist = DistortionCoeffs(k1 = candK1, k2 = candK2)
-                val candRms = computeRmsReprojectionError(views, candIntr, candDist, candPoses)
-                val candCost = 0.5 * candRms * candRms * totalPoints
+                val candRms = computeRmsReprojectionError(
+                    views = views,
+                    intrinsics = candIntr,
+                    distortion = candDist,
+                    poses = candPoses,
+                    rejectBehindCamera = true
+                )
+                val candCost = if (candRms.isFinite()) 0.5 * candRms * candRms * totalPoints else Double.POSITIVE_INFINITY
 
                 if (candCost < currentCost) {
                     fx = candFx; fy = candFy; cx = candCx; cy = candCy
@@ -626,7 +632,8 @@ object CameraCalibration {
         views: List<PlanarCalibrationView>,
         intrinsics: CameraIntrinsics,
         distortion: DistortionCoeffs,
-        poses: List<SE3>
+        poses: List<SE3>,
+        rejectBehindCamera: Boolean = false
     ): Double {
         var sqSum = 0.0
         var count = 0
@@ -635,10 +642,17 @@ object CameraCalibration {
             val ptsW = views[i].planePoints
             val ptsU = views[i].imagePoints
             for (j in ptsW.indices) {
-                val proj = intrinsics.projectWorld(Vec3(ptsW[j].x, ptsW[j].y, 0.0), pose, distortion)
+                val pCam = pose * Vec3(ptsW[j].x, ptsW[j].y, 0.0)
+                if (pCam.z <= 1e-5) {
+                    if (rejectBehindCamera) return Double.POSITIVE_INFINITY
+                    continue
+                }
+                val proj = intrinsics.projectDistorted(pCam, distortion)
                 if (proj != null) {
                     sqSum += (proj - ptsU[j]).normSq()
                     count++
+                } else if (rejectBehindCamera) {
+                    return Double.POSITIVE_INFINITY
                 }
             }
         }

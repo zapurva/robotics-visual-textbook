@@ -12,7 +12,8 @@ data class FundamentalResult(
     val rmsEpipolarDistPx: Double,
     val rmsSampsonPx: Double,
     val conditionNumber: Double,
-    val normalized: Boolean
+    val normalized: Boolean,
+    val isDegenerate: Boolean = false
 )
 
 /** Result of 8-point RANSAC Fundamental Matrix estimation with Sampson geometric error. */
@@ -220,28 +221,30 @@ object EpipolarGeometry {
         val n1 = if (normalize) pts1.map { HomographySolver.apply(t1, it) ?: return null } else pts1
         val n2 = if (normalize) pts2.map { HomographySolver.apply(t2, it) ?: return null } else pts2
 
-        val ata = Array(9) { DoubleArray(9) }
-        val row = DoubleArray(9)
-        for (i in n1.indices) {
+        val aRows = Array(n1.size) { i ->
             val x1 = n1[i].x
             val y1 = n1[i].y
             val x2 = n2[i].x
             val y2 = n2[i].y
-
-            row[0] = x2 * x1; row[1] = x2 * y1; row[2] = x2
-            row[3] = y2 * x1; row[4] = y2 * y1; row[5] = y2
-            row[6] = x1; row[7] = y1; row[8] = 1.0
-
-            for (a in 0 until 9) {
-                for (b in a until 9) {
-                    ata[a][b] += row[a] * row[b]
-                }
-            }
+            doubleArrayOf(
+                x2 * x1, x2 * y1, x2,
+                y2 * x1, y2 * y1, y2,
+                x1, y1, 1.0
+            )
         }
-        for (a in 0 until 9) for (b in 0 until a) ata[a][b] = ata[b][a]
 
-        val eigen = LinearAlgebra.jacobiSymmetricEigen(ata, maxSweeps = 50)
-        val fv = eigen.smallestEigenvector()
+        val svd = LinearAlgebra.svdThin(aRows, maxSweeps = 50)
+        val sMax = svd.maxSingularValue()
+        if (sMax <= 1e-15) return null
+        val cond = svd.homogeneousConditionNumber()
+        // Coplanar scenes or pure rotations yield nullspace dimension >= 2 (sigma_8 / sigma_1 collapses)
+        val isDegenerate = if (normalize) {
+            svd.secondMinSingularValue() < 1e-3 * sMax || cond > 1e3
+        } else {
+            svd.secondMinSingularValue() < 1e-11 * sMax
+        }
+
+        val fv = svd.smallestRightSingularVector()
         val fNormRaw = Mat3(
             fv[0], fv[1], fv[2],
             fv[3], fv[4], fv[5],
@@ -266,8 +269,9 @@ object EpipolarGeometry {
             f = fFinal,
             rmsEpipolarDistPx = sqrt(epiSqSum / pts1.size),
             rmsSampsonPx = sqrt(sampSqSum / pts1.size),
-            conditionNumber = eigen.homogeneousConditionNumber(),
-            normalized = normalize
+            conditionNumber = cond,
+            normalized = normalize,
+            isDegenerate = isDegenerate
         )
     }
 
@@ -384,21 +388,14 @@ object EpipolarGeometry {
             )
         )
 
-        // Row-normalize each constraint for numerical balance
-        val ata = Array(4) { DoubleArray(4) }
+        // Row-normalize each constraint for numerical balance and solve directly via thin SVD (no A^T A)
         for (rw in rows) {
             val n = sqrt(rw[0] * rw[0] + rw[1] * rw[1] + rw[2] * rw[2] + rw[3] * rw[3]).coerceAtLeast(1e-12)
             for (k in 0 until 4) rw[k] /= n
-            for (a in 0 until 4) {
-                for (b in a until 4) {
-                    ata[a][b] += rw[a] * rw[b]
-                }
-            }
         }
-        for (a in 0 until 4) for (b in 0 until a) ata[a][b] = ata[b][a]
 
-        val eig = LinearAlgebra.jacobiSymmetricEigen(ata, maxSweeps = 35)
-        val xv = eig.smallestEigenvector()
+        val svd = LinearAlgebra.svdThin(rows, maxSweeps = 35)
+        val xv = svd.smallestRightSingularVector()
         if (abs(xv[3]) < 1e-10) return null
 
         val p1 = Vec3(xv[0] / xv[3], xv[1] / xv[3], xv[2] / xv[3])
@@ -450,6 +447,10 @@ object EpipolarGeometry {
     ): EssentialDecompositionResult? {
         if (matches.isEmpty()) return null
         val svd = LinearAlgebra.svd3x3(eRaw)
+        val s1 = svd.singularValues.x
+        val s2 = svd.singularValues.y
+        // Guard zero or rank-1 Essential matrices (valid E must have two positive singular values)
+        if (!s1.isFinite() || !s2.isFinite() || s1 <= 1e-12 || s2 <= 1e-3 * s1) return null
 
         // Ensure proper rotations det(U) = +1 and det(V) = +1 (negating col2 preserves U diag(1,1,0) V^T)
         val u = if (svd.u.det() < 0.0) {
@@ -494,13 +495,32 @@ object EpipolarGeometry {
             )
         }
 
+        fun medianReproj(cand: CheiralityCandidate): Double {
+            if (cand.triangulated.isEmpty()) return Double.POSITIVE_INFINITY
+            val errs = cand.triangulated.map { it.reprojectionErrorPx }.sorted()
+            return errs[errs.size / 2]
+        }
+
         var bestIdx = 0
+        var bestMedErr = medianReproj(evaluated[0])
         for (i in 1 until evaluated.size) {
-            if (evaluated[i].inFrontCount > evaluated[bestIdx].inFrontCount) {
+            val cand = evaluated[i]
+            val best = evaluated[bestIdx]
+            if (cand.inFrontCount > best.inFrontCount) {
                 bestIdx = i
+                bestMedErr = medianReproj(cand)
+            } else if (cand.inFrontCount == best.inFrontCount && cand.inFrontCount > 0) {
+                val medErr = medianReproj(cand)
+                if (medErr < bestMedErr) {
+                    bestIdx = i
+                    bestMedErr = medErr
+                }
             }
         }
         val winner = evaluated[bestIdx]
+        // Reject when no twisted-pair candidate places any point in front of both cameras
+        if (winner.inFrontCount == 0) return null
+
         val filtered = winner.triangulated.filter { it.reprojectionErrorPx < 15.0 }
             .ifEmpty { winner.triangulated }
 

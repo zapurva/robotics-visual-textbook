@@ -123,6 +123,53 @@ class CameraCalibrationTest {
     }
 
     @Test
+    fun zhangJointNormalizationResistsFrontoParallelNoiseAmplification() {
+        val board = CameraCalibration.generateCheckerboardPlane(cols = 7, rows = 5, squareSize = 1.0)
+        val rng = java.util.Random(777L)
+        // Include a strictly fronto-parallel view (0, 0, 0) where v_12 vanishes identically
+        // alongside 3 well-tilted views with 0.25 px corner noise
+        val posesCfg = listOf(
+            listOf(0.0, 0.0, 0.0, 0.0, 0.0, 9.0),
+            listOf(28.0, 14.0, 6.0, 0.3, -0.2, 9.2),
+            listOf(-26.0, 20.0, -10.0, -0.3, 0.4, 8.8),
+            listOf(16.0, -28.0, 14.0, 0.2, 0.3, 9.5)
+        )
+        val views = posesCfg.map { p ->
+            CameraCalibration.buildSyntheticView(
+                planePoints = board,
+                intrinsics = trueK,
+                distortion = DistortionCoeffs.ZERO,
+                yawDeg = p[0], pitchDeg = p[1], rollDeg = p[2],
+                translation = Vec3(p[3], p[4], p[5]),
+                noiseStdPx = 0.25,
+                random = rng
+            )!!.first
+        }
+
+        val res = CameraCalibration.solveZhangClosedForm(views, trueK.width, trueK.height, zeroSkew = true)
+        assertNotNull("Jointly normalized Zhang IAC must succeed with noisy fronto-parallel view", res)
+        res!!
+        assertFalse("Views should remain well-conditioned", res.isDegenerate)
+        assertEquals(trueK.fx, res.intrinsics.fx, 25.0)
+        assertEquals(trueK.fy, res.intrinsics.fy, 25.0)
+        assertEquals(trueK.cx, res.intrinsics.cx, 25.0)
+        assertEquals(trueK.cy, res.intrinsics.cy, 25.0)
+
+        // Strict behind-camera check must return +Infinity when any board point has Z_c <= 0
+        val behindPoses = res.poses.mapIndexed { idx, pose ->
+            if (idx == 0) SE3(pose.rotation, Vec3(0.0, 0.0, -2.0)) else pose
+        }
+        val strictRms = CameraCalibration.computeRmsReprojectionError(
+            views = views,
+            intrinsics = res.intrinsics,
+            distortion = DistortionCoeffs.ZERO,
+            poses = behindPoses,
+            rejectBehindCamera = true
+        )
+        assertTrue("Behind-camera pose must produce +Infinity in strict RMS mode", strictRms.isInfinite())
+    }
+
+    @Test
     fun schurLevenbergMarquardtRecoversDistortionAndIntrinsicsUnderNoise() {
         val board = CameraCalibration.generateCheckerboardPlane(cols = 7, rows = 5, squareSize = 1.0)
         val trueDist = DistortionCoeffs(k1 = -0.22, k2 = 0.07)

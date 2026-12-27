@@ -2,6 +2,8 @@ package com.robotics.textbook.camera
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.ImageFormat
+import android.graphics.Matrix
 import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
@@ -10,19 +12,32 @@ import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.TotalCaptureResult
+import android.media.Image
+import android.media.ImageReader
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.SystemClock
 import android.util.Size
 import android.view.Surface
 import com.robotics.textbook.diagnostics.CrashStore
 import com.robotics.textbook.math.CameraIntrinsics
 import com.robotics.textbook.math.DistortionCoeffs
+import com.robotics.textbook.math.GrayImage
+import com.robotics.textbook.math.Mat3
+import com.robotics.textbook.math.SO3
+import com.robotics.textbook.math.Vec3
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.PI
 import kotlin.math.abs
 
 /** Static optical & hardware capabilities queried from Android Camera2 characteristics. */
@@ -30,6 +45,7 @@ data class CameraHardwareProfile(
     val cameraId: String = "0",
     val hardwareLevel: String = "UNKNOWN",
     val sensorOrientationDeg: Int = 90,
+    val isFrontFacing: Boolean = false,
     val pixelArrayWidth: Int = 4000,
     val pixelArrayHeight: Int = 3000,
     val sensorWidthMm: Double = 6.4,
@@ -38,38 +54,143 @@ data class CameraHardwareProfile(
     val minFocusDiopters: Float = 0f,
     val supportsManualFocus: Boolean = false,
     val supportsOis: Boolean = false,
+    val supportsDistortionCorrectionOff: Boolean = false,
     val timestampSyncedToImu: Boolean = false,
     val hasFactoryIntrinsics: Boolean = false,
     val intrinsicsFullArray: CameraIntrinsics = CameraIntrinsics.fromFocalMm(5.5, 6.4, 4.8, 4000, 3000),
     val factoryDistortion: DistortionCoeffs = DistortionCoeffs.ZERO,
-    val previewSize: Size = Size(1280, 960)
+    val previewSize: Size = Size(1280, 960),
+    val yuvSize: Size = Size(640, 480)
 ) {
     /**
      * Maps the full-sensor intrinsics K into a portrait display canvas of dimensions (viewW, viewH),
-     * accounting for sensor mount rotation (typically 90 deg on smartphones).
+     * handling all 4 [sensorOrientationDeg] mount angles (0, 90, 180, 270) and uniform center-crop
+     * scaling (matching [centerCropTransformMatrix] with zero anamorphic stretch).
      */
     fun intrinsicsForDisplay(viewW: Int, viewH: Int): CameraIntrinsics {
         if (viewW <= 0 || viewH <= 0) return intrinsicsFullArray
-        val rotated = sensorOrientationDeg == 90 || sensorOrientationDeg == 270
-        val srcW = if (rotated) pixelArrayHeight.toDouble() else pixelArrayWidth.toDouble()
-        val srcH = if (rotated) pixelArrayWidth.toDouble() else pixelArrayHeight.toDouble()
-        val srcFx = if (rotated) intrinsicsFullArray.fy else intrinsicsFullArray.fx
-        val srcFy = if (rotated) intrinsicsFullArray.fx else intrinsicsFullArray.fy
-        val srcCx = if (rotated) (pixelArrayHeight - intrinsicsFullArray.cy) else intrinsicsFullArray.cx
-        val srcCy = if (rotated) intrinsicsFullArray.cx else intrinsicsFullArray.cy
+        val wArr = pixelArrayWidth.toDouble().coerceAtLeast(1.0)
+        val hArr = pixelArrayHeight.toDouble().coerceAtLeast(1.0)
+        val orient = ((sensorOrientationDeg % 360) + 360) % 360
 
-        val scaleX = viewW / srcW.coerceAtLeast(1.0)
-        val scaleY = viewH / srcH.coerceAtLeast(1.0)
+        val srcW: Double
+        val srcH: Double
+        val srcFx: Double
+        val srcFy: Double
+        val srcCx: Double
+        val srcCy: Double
+        when (orient) {
+            90 -> {
+                srcW = hArr; srcH = wArr
+                srcFx = intrinsicsFullArray.fy; srcFy = intrinsicsFullArray.fx
+                srcCx = hArr - intrinsicsFullArray.cy; srcCy = intrinsicsFullArray.cx
+            }
+            180 -> {
+                srcW = wArr; srcH = hArr
+                srcFx = intrinsicsFullArray.fx; srcFy = intrinsicsFullArray.fy
+                srcCx = wArr - intrinsicsFullArray.cx; srcCy = hArr - intrinsicsFullArray.cy
+            }
+            270 -> {
+                srcW = hArr; srcH = wArr
+                srcFx = intrinsicsFullArray.fy; srcFy = intrinsicsFullArray.fx
+                srcCx = intrinsicsFullArray.cy; srcCy = wArr - intrinsicsFullArray.cx
+            }
+            else -> {
+                srcW = wArr; srcH = hArr
+                srcFx = intrinsicsFullArray.fx; srcFy = intrinsicsFullArray.fy
+                srcCx = intrinsicsFullArray.cx; srcCy = intrinsicsFullArray.cy
+            }
+        }
+
+        // Uniform center-crop scaling preserves square pixels (no anamorphic stretch on 16:9 fallbacks)
+        val scale = maxOf(viewW / srcW, viewH / srcH)
+        val offX = (viewW - srcW * scale) * 0.5
+        val offY = (viewH - srcH * scale) * 0.5
         return CameraIntrinsics(
-            fx = srcFx * scaleX,
-            fy = srcFy * scaleY,
-            cx = srcCx * scaleX,
-            cy = srcCy * scaleY,
+            fx = srcFx * scale,
+            fy = srcFy * scale,
+            cx = srcCx * scale + offX,
+            cy = srcCy * scale + offY,
             width = viewW,
             height = viewH
         )
     }
+
+    /**
+     * Computes a [TextureView] transform matrix that cancels anamorphic stretching and applies
+     * uniform center-crop matching [intrinsicsForDisplay].
+     */
+    fun centerCropTransformMatrix(viewW: Int, viewH: Int): Matrix {
+        val matrix = Matrix()
+        if (viewW <= 0 || viewH <= 0) return matrix
+        val orient = ((sensorOrientationDeg % 360) + 360) % 360
+        val rotated = orient == 90 || orient == 270
+        val bufW = (if (rotated) previewSize.height else previewSize.width).toFloat().coerceAtLeast(1f)
+        val bufH = (if (rotated) previewSize.width else previewSize.height).toFloat().coerceAtLeast(1f)
+        val scale = maxOf(viewW / bufW, viewH / bufH)
+        val sx = (bufW * scale) / viewW
+        val sy = (bufH * scale) / viewH
+        matrix.setScale(sx, sy, viewW * 0.5f, viewH * 0.5f)
+        return matrix
+    }
+
+    /**
+     * Rotates Brown-Conrady tangential distortion (p1, p2) from landscape sensor coordinates into
+     * portrait display coordinates for all 4 [sensorOrientationDeg] mount angles.
+     * Radial coefficients (k1, k2, k3) are rotation-invariant.
+     */
+    fun distortionForDisplay(): DistortionCoeffs {
+        val d = factoryDistortion
+        val orient = ((sensorOrientationDeg % 360) + 360) % 360
+        val (p1Rot, p2Rot) = when (orient) {
+            90 -> d.p2 to -d.p1
+            180 -> -d.p1 to -d.p2
+            270 -> -d.p2 to d.p1
+            else -> d.p1 to d.p2
+        }
+        return DistortionCoeffs(k1 = d.k1, k2 = d.k2, k3 = d.k3, p1 = p1Rot, p2 = p2Rot)
+    }
+
+    /**
+     * Nominal rotation R_{C_disp, B} mapping Android IMU body vectors into the upright portrait
+     * camera display frame (+X right, +Y down, +Z optical axis out of lens).
+     */
+    fun displayCameraFromImuRotation(): SO3 = if (isFrontFacing) {
+        // Front camera looks along +Z_B; unmirrored optical frame has +X_C = -X_B, +Y_C = -Y_B, +Z_C = +Z_B
+        SO3(
+            Mat3(
+                -1.0, 0.0, 0.0,
+                0.0, -1.0, 0.0,
+                0.0, 0.0, 1.0
+            )
+        )
+    } else {
+        // Back camera looks along -Z_B; upright portrait has +X_C = +X_B, +Y_C = -Y_B, +Z_C = -Z_B
+        SO3(
+            Mat3(
+                1.0, 0.0, 0.0,
+                0.0, -1.0, 0.0,
+                0.0, 0.0, -1.0
+            )
+        )
+    }
+
+    /**
+     * Nominal rotation R_{C_raw, B} mapping Android IMU body vectors into the raw physical camera
+     * sensor frame accounting for [sensorOrientationDeg] (0, 90, 180, 270) and lens facing.
+     */
+    fun rawSensorFromImuRotation(): SO3 {
+        val orientRad = -(((sensorOrientationDeg % 360) + 360) % 360) * PI / 180.0
+        return SO3.exp(Vec3(0.0, 0.0, orientRad)) * displayCameraFromImuRotation()
+    }
 }
+
+/** One hardware-timestamped grayscale frame captured from Camera2 YUV_420_888 ImageReader. */
+data class TimestampedGrayFrame(
+    val gray: GrayImage,
+    val sensorTimestampNs: Long,
+    val systemElapsedNs: Long
+)
 
 /** Live per-frame metadata reported by Camera2 TotalCaptureResult. */
 data class CameraTelemetry(
@@ -86,15 +207,17 @@ data class CameraTelemetry(
 
 /**
  * Reusable Camera2 controller for Track 2 labs:
- * - Queries physical sensor size, focal length, factory K & distortion, and CLOCK_BOOTTIME sync
- * - Streams live preview into a SurfaceTexture
- * - Exposes robotics-essential manual controls (AF lock / focus distance in diopters, OIS ON/OFF)
+ * - Lazily queries & caches physical sensor size, focal length, factory K & distortion, and CLOCK_BOOTTIME sync off the Main Thread
+ * - Streams live preview into a SurfaceTexture (plus optional YUV_420_888 ImageReader with hardware SENSOR_TIMESTAMP)
+ * - Exposes robotics-essential manual controls (AF lock / focus distance in diopters, OIS ON/OFF) posted on Camera2LabThread
  */
 class Camera2Controller(context: Context) {
 
-    private val cameraManager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+    private val cameraManager = context.applicationContext.getSystemService(Context.CAMERA_SERVICE) as CameraManager
 
-    val profile: CameraHardwareProfile = inspectPrimaryBackCamera()
+    private val _profileState = MutableStateFlow(cachedProfile ?: CameraHardwareProfile())
+    val profileState: StateFlow<CameraHardwareProfile> = _profileState.asStateFlow()
+    val profile: CameraHardwareProfile get() = _profileState.value
 
     private val _telemetry = MutableStateFlow(CameraTelemetry())
     val telemetry: StateFlow<CameraTelemetry> = _telemetry.asStateFlow()
@@ -109,6 +232,14 @@ class Camera2Controller(context: Context) {
     private var cameraDevice: CameraDevice? = null
     private var captureSession: CameraCaptureSession? = null
     private var previewSurface: Surface? = null
+    private var yuvImageReader: ImageReader? = null
+
+    private data class PendingYuvRequest(
+        val targetW: Int,
+        val targetH: Int,
+        val deferred: CompletableDeferred<TimestampedGrayFrame?>
+    )
+    private val pendingYuvRequest = AtomicReference<PendingYuvRequest?>(null)
 
     @Volatile private var manualFocusEnabled = false
     @Volatile private var focusDiopters = 0.0f
@@ -118,14 +249,41 @@ class Camera2Controller(context: Context) {
     @Volatile private var lastEmitNs = 0L
     @Volatile private var smoothedFps = 0.0
 
+    /**
+     * Loads and caches [CameraHardwareProfile] off the Main Thread so entering chapters on the
+     * Read tab never blocks the UI thread with Camera2 Binder IPC.
+     */
+    suspend fun ensureProfileLoaded(): CameraHardwareProfile {
+        cachedProfile?.let { existing ->
+            if (_profileState.value != existing) _profileState.value = existing
+            return existing
+        }
+        return withContext(Dispatchers.IO) {
+            loadProfileSync()
+        }
+    }
+
+    private fun loadProfileSync(): CameraHardwareProfile {
+        cachedProfile?.let { existing ->
+            _profileState.value = existing
+            return existing
+        }
+        val inspected = inspectPrimaryBackCamera()
+        cachedProfile = inspected
+        _profileState.value = inspected
+        return inspected
+    }
+
     private fun inspectPrimaryBackCamera(): CameraHardwareProfile {
         return try {
-            val backId = cameraManager.cameraIdList.firstOrNull { id ->
+            val idList = cameraManager.cameraIdList
+            val backId = idList.firstOrNull { id ->
                 cameraManager.getCameraCharacteristics(id)
                     .get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
-            } ?: cameraManager.cameraIdList.firstOrNull() ?: return CameraHardwareProfile()
+            } ?: idList.firstOrNull() ?: return CameraHardwareProfile()
 
             val chars = cameraManager.getCameraCharacteristics(backId)
+            val isFront = chars.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_FRONT
             val level = when (chars.get(CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL)) {
                 CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_3 -> "LEVEL_3"
                 CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_FULL -> "FULL"
@@ -133,34 +291,66 @@ class Camera2Controller(context: Context) {
                 CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_LEGACY -> "LEGACY"
                 else -> "OTHER"
             }
-            val orient = chars.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
+            val rawOrient = chars.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
+            val orient = when (((rawOrient % 360) + 360) % 360) {
+                0, 90, 180, 270 -> ((rawOrient % 360) + 360) % 360
+                else -> 90
+            }
+
+            val preCorrRect = chars.get(CameraCharacteristics.SENSOR_INFO_PRE_CORRECTION_ACTIVE_ARRAY_SIZE)
             val activeRect = chars.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
             val arrSize = chars.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE)
-            val wPx = activeRect?.width() ?: arrSize?.width ?: 4000
-            val hPx = activeRect?.height() ?: arrSize?.height ?: 3000
+
+            val calArr = chars.get(CameraCharacteristics.LENS_INTRINSIC_CALIBRATION)
+            val hasFactoryK = calArr != null && calArr.size >= 4 &&
+                calArr[0].isFinite() && calArr[1].isFinite() && calArr[2].isFinite() && calArr[3].isFinite() &&
+                calArr[0] > 10f && calArr[1] > 10f
+
+            // LENS_INTRINSIC_CALIBRATION is specified in SENSOR_INFO_PRE_CORRECTION_ACTIVE_ARRAY_SIZE coordinates
+            val wPx = (if (hasFactoryK) preCorrRect?.width() else null)?.takeIf { it > 0 }
+                ?: activeRect?.width()?.takeIf { it > 0 }
+                ?: arrSize?.width?.takeIf { it > 0 }
+                ?: 4000
+            val hPx = (if (hasFactoryK) preCorrRect?.height() else null)?.takeIf { it > 0 }
+                ?: activeRect?.height()?.takeIf { it > 0 }
+                ?: arrSize?.height?.takeIf { it > 0 }
+                ?: 3000
 
             val phys = chars.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
-            val wMm = phys?.width?.toDouble() ?: 6.4
-            val hMm = phys?.height?.toDouble() ?: 4.8
+            val wMm = phys?.width?.toDouble()?.takeIf { it.isFinite() && it > 0.1 } ?: 6.4
+            val hMm = phys?.height?.toDouble()?.takeIf { it.isFinite() && it > 0.1 } ?: 4.8
 
             val focalMm = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
-                ?.firstOrNull()?.toDouble() ?: 5.5
+                ?.firstOrNull { it.isFinite() && it > 0.1f }?.toDouble() ?: 5.5
 
-            val minFocus = chars.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
+            val minFocus = (chars.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f)
+                .takeIf { it.isFinite() && it >= 0f } ?: 0f
+            val afModes = chars.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES)
+            val hasAfOff = afModes?.contains(CaptureRequest.CONTROL_AF_MODE_OFF) == true
+            val supportsManualFocus = minFocus > 0f && hasAfOff
+
             val oisModes = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)
             val hasOis = oisModes?.contains(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON) == true
             val tsSynced = chars.get(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE) ==
                 CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME
 
-            val calArr = chars.get(CameraCharacteristics.LENS_INTRINSIC_CALIBRATION)
-            val hasFactoryK = calArr != null && calArr.size >= 4 && calArr[0] > 10f && calArr[1] > 10f
+            var supportsDistOff = false
+            var ispAlwaysUndistorts = false
+            val distModes = chars.get(CameraCharacteristics.DISTORTION_CORRECTION_AVAILABLE_MODES)
+            if (distModes != null) {
+                supportsDistOff = distModes.contains(CaptureRequest.DISTORTION_CORRECTION_MODE_OFF)
+                val hasOn = distModes.contains(CaptureRequest.DISTORTION_CORRECTION_MODE_FAST) ||
+                    distModes.contains(CaptureRequest.DISTORTION_CORRECTION_MODE_HIGH_QUALITY)
+                ispAlwaysUndistorts = !supportsDistOff && hasOn
+            }
+
             val intrinsics = if (hasFactoryK) {
                 val cal = calArr!!
                 CameraIntrinsics(
                     fx = cal[0].toDouble(),
                     fy = cal[1].toDouble(),
-                    cx = cal[2].toDouble(),
-                    cy = cal[3].toDouble(),
+                    cx = cal[2].toDouble().coerceIn(0.0, wPx.toDouble()),
+                    cy = cal[3].toDouble().coerceIn(0.0, hPx.toDouble()),
                     width = wPx,
                     height = hPx
                 )
@@ -169,7 +359,9 @@ class Camera2Controller(context: Context) {
             }
 
             val distArr = chars.get(CameraCharacteristics.LENS_DISTORTION)
-            val dist = if (distArr != null && distArr.size >= 5) {
+            val dist = if (!ispAlwaysUndistorts && distArr != null && distArr.size >= 5 &&
+                (0 until 5).all { distArr[it].isFinite() }
+            ) {
                 DistortionCoeffs(
                     k1 = distArr[0].toDouble(),
                     k2 = distArr[1].toDouble(),
@@ -185,28 +377,39 @@ class Camera2Controller(context: Context) {
             val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
             val sizes = map?.getOutputSizes(SurfaceTexture::class.java)?.toList().orEmpty()
             val chosen = sizes
-                .filter { it.width in 640..1600 && abs(it.width.toDouble() / it.height - 4.0 / 3.0) < 0.08 }
+                .filter { it.width in 640..1600 && it.height > 0 && abs(it.width.toDouble() / it.height - 4.0 / 3.0) < 0.08 }
                 .minByOrNull { abs(it.width - 1280) }
-                ?: sizes.minByOrNull { abs(it.width - 1280) }
+                ?: sizes.filter { it.width > 0 && it.height > 0 }.minByOrNull { abs(it.width - 1280) }
                 ?: Size(1280, 960)
+
+            val yuvSizes = map?.getOutputSizes(ImageFormat.YUV_420_888)?.toList().orEmpty()
+            val previewAspect = chosen.width.toDouble() / chosen.height.coerceAtLeast(1)
+            val chosenYuv = yuvSizes
+                .filter { it.width in 320..800 && it.height > 0 && abs(it.width.toDouble() / it.height - previewAspect) < 0.1 }
+                .minByOrNull { abs(it.width - 640) }
+                ?: yuvSizes.filter { it.width in 320..800 && it.height > 0 }.minByOrNull { abs(it.width - 640) }
+                ?: Size(640, 480)
 
             CameraHardwareProfile(
                 cameraId = backId,
                 hardwareLevel = level,
                 sensorOrientationDeg = orient,
+                isFrontFacing = isFront,
                 pixelArrayWidth = wPx,
                 pixelArrayHeight = hPx,
                 sensorWidthMm = wMm,
                 sensorHeightMm = hMm,
                 focalLengthMm = focalMm,
                 minFocusDiopters = minFocus,
-                supportsManualFocus = minFocus > 0f,
+                supportsManualFocus = supportsManualFocus,
                 supportsOis = hasOis,
+                supportsDistortionCorrectionOff = supportsDistOff,
                 timestampSyncedToImu = tsSynced,
                 hasFactoryIntrinsics = hasFactoryK,
                 intrinsicsFullArray = intrinsics,
                 factoryDistortion = dist,
-                previewSize = chosen
+                previewSize = chosen,
+                yuvSize = chosenYuv
             )
         } catch (e: Exception) {
             CrashStore.logError("Camera2", "Failed to inspect back camera: ${e.message}")
@@ -214,8 +417,29 @@ class Camera2Controller(context: Context) {
         }
     }
 
+    /**
+     * Captures the next hardware-timestamped grayscale frame from the active YUV_420_888
+     * [ImageReader] (started via `start(surfaceTexture, enableYuvFrames = true)`), rotated and
+     * center-cropped into `(targetW, targetH)` matching [CameraHardwareProfile.intrinsicsForDisplay].
+     */
+    suspend fun captureTimestampedGrayFrame(
+        targetW: Int,
+        targetH: Int,
+        timeoutMs: Long = 1000L
+    ): TimestampedGrayFrame? {
+        if (synchronized(lifecycleLock) { yuvImageReader == null }) return null
+        val deferred = CompletableDeferred<TimestampedGrayFrame?>()
+        val req = PendingYuvRequest(targetW, targetH, deferred)
+        pendingYuvRequest.getAndSet(req)?.deferred?.complete(null)
+        return withTimeoutOrNull(timeoutMs) {
+            deferred.await()
+        }.also {
+            pendingYuvRequest.compareAndSet(req, null)
+        }
+    }
+
     @SuppressLint("MissingPermission")
-    fun start(surfaceTexture: SurfaceTexture) {
+    fun start(surfaceTexture: SurfaceTexture, enableYuvFrames: Boolean = false) {
         stop()
 
         val acquired = try {
@@ -240,6 +464,7 @@ class Camera2Controller(context: Context) {
 
         var localThread: HandlerThread? = null
         var localSurface: Surface? = null
+        var localReader: ImageReader? = null
         var startedGen = 0L
 
         try {
@@ -247,9 +472,49 @@ class Camera2Controller(context: Context) {
             localThread = thread
             val handler = Handler(thread.looper)
 
-            surfaceTexture.setDefaultBufferSize(profile.previewSize.width, profile.previewSize.height)
+            // Ensure profile is populated (uses cache if already loaded off Main Thread)
+            val activeProfile = cachedProfile ?: loadProfileSync()
+
+            surfaceTexture.setDefaultBufferSize(activeProfile.previewSize.width, activeProfile.previewSize.height)
             val surface = Surface(surfaceTexture)
             localSurface = surface
+
+            val reader = if (enableYuvFrames) {
+                ImageReader.newInstance(
+                    activeProfile.yuvSize.width,
+                    activeProfile.yuvSize.height,
+                    ImageFormat.YUV_420_888,
+                    2
+                ).also { ir ->
+                    ir.setOnImageAvailableListener({ r ->
+                        val img = try {
+                            r.acquireLatestImage()
+                        } catch (_: Exception) {
+                            null
+                        } ?: return@setOnImageAvailableListener
+                        img.use { image ->
+                            val req = pendingYuvRequest.getAndSet(null) ?: return@use
+                            val sysNs = SystemClock.elapsedRealtimeNanos()
+                            val gray = yuvImageToPortraitGray(
+                                image = image,
+                                sensorOrientationDeg = activeProfile.sensorOrientationDeg,
+                                targetW = req.targetW,
+                                targetH = req.targetH
+                            )
+                            req.deferred.complete(
+                                TimestampedGrayFrame(
+                                    gray = gray,
+                                    sensorTimestampNs = image.timestamp,
+                                    systemElapsedNs = sysNs
+                                )
+                            )
+                        }
+                    }, handler)
+                }
+            } else {
+                null
+            }
+            localReader = reader
 
             val gen = synchronized(lifecycleLock) {
                 val nextGen = ++sessionGeneration
@@ -257,20 +522,21 @@ class Camera2Controller(context: Context) {
                 bgThread = thread
                 bgHandler = handler
                 previewSurface = surface
+                yuvImageReader = reader
                 nextGen
             }
             startedGen = gen
 
             cameraManager.openCamera(
-                profile.cameraId,
+                activeProfile.cameraId,
                 object : CameraDevice.StateCallback() {
                     override fun onOpened(device: CameraDevice) {
-                        val surfaceToUse: Surface? = synchronized(lifecycleLock) {
+                        val (surfaceToUse, readerSurface) = synchronized(lifecycleLock) {
                             if (gen != sessionGeneration || previewSurface == null) {
-                                null
+                                null to null
                             } else {
                                 cameraDevice = device
-                                previewSurface
+                                previewSurface to yuvImageReader?.surface
                             }
                         }
                         if (surfaceToUse == null) {
@@ -282,7 +548,7 @@ class Camera2Controller(context: Context) {
                             return
                         }
                         settleOpen()
-                        createSession(device, surfaceToUse, handler, gen)
+                        createSession(device, surfaceToUse, readerSurface, handler, gen)
                     }
 
                     override fun onDisconnected(device: CameraDevice) {
@@ -314,6 +580,10 @@ class Camera2Controller(context: Context) {
                 teardownIfGeneration(startedGen, errorMessage = e.message)
             } else {
                 try {
+                    localReader?.close()
+                } catch (_: Exception) {
+                }
+                try {
                     localSurface?.release()
                 } catch (_: Exception) {
                 }
@@ -326,14 +596,16 @@ class Camera2Controller(context: Context) {
     private fun createSession(
         device: CameraDevice,
         surface: Surface,
+        yuvSurface: Surface?,
         handler: Handler,
         gen: Long
     ) {
         if (gen != sessionGeneration) return
+        val targets = if (yuvSurface != null) listOf(surface, yuvSurface) else listOf(surface)
         try {
             @Suppress("DEPRECATION")
             device.createCaptureSession(
-                listOf(surface),
+                targets,
                 object : CameraCaptureSession.StateCallback() {
                     override fun onConfigured(session: CameraCaptureSession) {
                         val accepted = synchronized(lifecycleLock) {
@@ -376,10 +648,13 @@ class Camera2Controller(context: Context) {
     }
 
     fun updateControls(manualFocus: Boolean, diopters: Float, enableOis: Boolean) {
-        manualFocusEnabled = manualFocus && profile.supportsManualFocus
-        focusDiopters = diopters.coerceIn(0f, profile.minFocusDiopters.coerceAtLeast(0f))
-        oisEnabled = enableOis && profile.supportsOis
-        applyRepeatingRequest()
+        val activeProfile = profile
+        manualFocusEnabled = manualFocus && activeProfile.supportsManualFocus
+        focusDiopters = diopters.coerceIn(0f, activeProfile.minFocusDiopters.coerceAtLeast(0f))
+        oisEnabled = enableOis && activeProfile.supportsOis
+        // Post Binder IPC onto Camera2LabThread so slider drags never stall the Main Thread
+        val handler = synchronized(lifecycleLock) { bgHandler } ?: return
+        handler.post { applyRepeatingRequest() }
     }
 
     private data class ActivePipeline(
@@ -387,6 +662,7 @@ class Camera2Controller(context: Context) {
         val device: CameraDevice,
         val session: CameraCaptureSession,
         val surface: Surface,
+        val yuvSurface: Surface?,
         val handler: Handler
     )
 
@@ -394,6 +670,7 @@ class Camera2Controller(context: Context) {
         val session: CameraCaptureSession?,
         val device: CameraDevice?,
         val surface: Surface?,
+        val reader: ImageReader?,
         val thread: HandlerThread?,
         val settler: (() -> Unit)?
     )
@@ -406,23 +683,31 @@ class Camera2Controller(context: Context) {
             val session = captureSession ?: return
             val surface = previewSurface ?: return
             val handler = bgHandler ?: return
-            ActivePipeline(gen, device, session, surface, handler)
+            ActivePipeline(gen, device, session, surface, yuvImageReader?.surface, handler)
         }
 
+        val activeProfile = profile
         try {
             val req = pipeline.device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
                 addTarget(pipeline.surface)
+                pipeline.yuvSurface?.let { addTarget(it) }
                 if (manualFocusEnabled) {
                     set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
                     set(CaptureRequest.LENS_FOCUS_DISTANCE, focusDiopters)
                 } else {
                     set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
                 }
-                if (profile.supportsOis) {
+                if (activeProfile.supportsOis) {
                     set(
                         CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,
                         if (oisEnabled) CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON
                         else CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_OFF
+                    )
+                }
+                if (activeProfile.supportsDistortionCorrectionOff) {
+                    set(
+                        CaptureRequest.DISTORTION_CORRECTION_MODE,
+                        CaptureRequest.DISTORTION_CORRECTION_MODE_OFF
                     )
                 }
                 set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
@@ -485,12 +770,14 @@ class Camera2Controller(context: Context) {
                     session = captureSession,
                     device = cameraDevice,
                     surface = previewSurface,
+                    reader = yuvImageReader,
                     thread = bgThread,
                     settler = activeOpenSettler
                 )
                 captureSession = null
                 cameraDevice = null
                 previewSurface = null
+                yuvImageReader = null
                 bgThread = null
                 bgHandler = null
                 activeOpenSettler = null
@@ -501,12 +788,17 @@ class Camera2Controller(context: Context) {
             }
         } ?: return
 
+        pendingYuvRequest.getAndSet(null)?.deferred?.complete(null)
         try {
             snapshot.session?.close()
         } catch (_: Exception) {
         }
         try {
             snapshot.device?.close()
+        } catch (_: Exception) {
+        }
+        try {
+            snapshot.reader?.close()
         } catch (_: Exception) {
         }
         try {
@@ -536,12 +828,14 @@ class Camera2Controller(context: Context) {
                 session = captureSession,
                 device = cameraDevice,
                 surface = previewSurface,
+                reader = yuvImageReader,
                 thread = bgThread,
                 settler = activeOpenSettler
             )
             captureSession = null
             cameraDevice = null
             previewSurface = null
+            yuvImageReader = null
             bgThread = null
             bgHandler = null
             activeOpenSettler = null
@@ -551,6 +845,7 @@ class Camera2Controller(context: Context) {
             snap
         }
 
+        pendingYuvRequest.getAndSet(null)?.deferred?.complete(null)
         try {
             snapshot.session?.close()
         } catch (_: Exception) {
@@ -561,7 +856,7 @@ class Camera2Controller(context: Context) {
         }
 
         // Wait for any in-flight openCamera() callback to finish on bgThread and close its stale
-        // CameraDevice before releasing the preview surface and quitting the HandlerThread.
+        // CameraDevice before releasing the preview surface, ImageReader, and quitting the HandlerThread.
         val thread = snapshot.thread
         if (thread != null && Thread.currentThread() !== thread) {
             val acquired = try {
@@ -578,6 +873,10 @@ class Camera2Controller(context: Context) {
         }
 
         try {
+            snapshot.reader?.close()
+        } catch (_: Exception) {
+        }
+        try {
             snapshot.surface?.release()
         } catch (_: Exception) {
         }
@@ -590,5 +889,72 @@ class Camera2Controller(context: Context) {
             }
         }
         _telemetry.value = _telemetry.value.copy(streaming = false)
+    }
+
+    companion object {
+        @Volatile
+        private var cachedProfile: CameraHardwareProfile? = null
+
+        /**
+         * Converts the Y (luma) plane of a Camera2 YUV_420_888 [Image] directly into a normalized
+         * `[0, 1]` portrait [GrayImage] rotated by [sensorOrientationDeg] and center-cropped to
+         * `(targetW, targetH)` matching [CameraHardwareProfile.intrinsicsForDisplay].
+         */
+        private fun yuvImageToPortraitGray(
+            image: Image,
+            sensorOrientationDeg: Int,
+            targetW: Int,
+            targetH: Int
+        ): GrayImage {
+            val plane = image.planes[0]
+            val buf = plane.buffer
+            val rowStride = plane.rowStride
+            val pixelStride = plane.pixelStride
+            val imgW = image.width
+            val imgH = image.height
+            val orient = ((sensorOrientationDeg % 360) + 360) % 360
+            val rotated = orient == 90 || orient == 270
+            val rotW = if (rotated) imgH else imgW
+            val rotH = if (rotated) imgW else imgH
+
+            val scale = maxOf(targetW.toDouble() / rotW.coerceAtLeast(1), targetH.toDouble() / rotH.coerceAtLeast(1))
+            val offX = (targetW - rotW * scale) * 0.5
+            val offY = (targetH - rotH * scale) * 0.5
+
+            val out = FloatArray(targetW * targetH)
+            val inv255 = 1f / 255f
+            val bufLimit = buf.limit()
+            for (dy in 0 until targetH) {
+                val ry = ((dy + 0.5 - offY) / scale).toInt().coerceIn(0, rotH - 1)
+                val rowOff = dy * targetW
+                for (dx in 0 until targetW) {
+                    val rx = ((dx + 0.5 - offX) / scale).toInt().coerceIn(0, rotW - 1)
+                    val sx: Int
+                    val sy: Int
+                    when (orient) {
+                        90 -> {
+                            sx = ry
+                            sy = imgH - 1 - rx
+                        }
+                        180 -> {
+                            sx = imgW - 1 - rx
+                            sy = imgH - 1 - ry
+                        }
+                        270 -> {
+                            sx = imgW - 1 - ry
+                            sy = rx
+                        }
+                        else -> {
+                            sx = rx
+                            sy = ry
+                        }
+                    }
+                    val idx = sy * rowStride + sx * pixelStride
+                    val yVal = if (idx in 0 until bufLimit) (buf.get(idx).toInt() and 0xFF) else 0
+                    out[rowOff + dx] = yVal * inv255
+                }
+            }
+            return GrayImage(targetW, targetH, out)
+        }
     }
 }

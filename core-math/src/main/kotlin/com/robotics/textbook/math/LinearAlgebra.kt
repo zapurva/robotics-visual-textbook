@@ -28,6 +28,15 @@ object LinearAlgebra {
         require(a.size == n && a.all { it.size == n }) { "Matrix dimensions must match rhs length $n" }
 
         val m = Array(n) { r -> DoubleArray(n + 1) { c -> if (c < n) a[r][c] else b[r] } }
+        var matScale = 0.0
+        for (r in 0 until n) {
+            for (c in 0 until n) {
+                val v = abs(a[r][c])
+                if (v > matScale) matScale = v
+            }
+        }
+        if (matScale == 0.0 || !matScale.isFinite()) return null
+        val pivotTol = eps * matScale
 
         for (col in 0 until n) {
             var pivotRow = col
@@ -39,7 +48,7 @@ object LinearAlgebra {
                     pivotRow = r
                 }
             }
-            if (maxVal < eps) return null
+            if (maxVal < pivotTol) return null
 
             if (pivotRow != col) {
                 val tmp = m[col]
@@ -384,6 +393,185 @@ object LinearAlgebra {
         return SymmetricEigenN(eigenvalues = sortedVals, eigenvectors = sortedVecs)
     }
 
+    /**
+     * In-place Householder QR reduction of an m x n matrix [rows] (and optional right-hand side [rhs]).
+     * Returns `(R, Q^T b)` truncated to `kMax = min(m, n)` rows without ever forming A^T A.
+     */
+    private fun householderQr(
+        rows: Array<DoubleArray>,
+        rhs: DoubleArray? = null
+    ): Pair<Array<DoubleArray>, DoubleArray?> {
+        val m = rows.size
+        require(m > 0) { "Matrix must have at least 1 row" }
+        val n = rows[0].size
+        require(n > 0 && rows.all { it.size == n }) { "Matrix must be rectangular with n > 0" }
+        if (rhs != null) require(rhs.size == m) { "RHS length ${rhs.size} must match row count $m" }
+
+        val r = Array(m) { i -> rows[i].copyOf() }
+        val qtb = rhs?.copyOf()
+        val kMax = kotlin.math.min(m, n)
+
+        for (k in 0 until kMax) {
+            var normSq = 0.0
+            for (i in k until m) {
+                val x = r[i][k]
+                normSq += x * x
+            }
+            val alpha = sqrt(normSq)
+            if (alpha <= 0.0) continue
+
+            val s = if (r[k][k] >= 0.0) -alpha else alpha
+            val vLen = m - k
+            val v = DoubleArray(vLen)
+            v[0] = r[k][k] - s
+            for (i in k + 1 until m) {
+                v[i - k] = r[i][k]
+            }
+            var vNormSq = 0.0
+            for (j in 0 until vLen) vNormSq += v[j] * v[j]
+            if (vNormSq <= 0.0) continue
+            val beta = 2.0 / vNormSq
+
+            r[k][k] = s
+            for (i in k + 1 until m) r[i][k] = 0.0
+
+            for (c in k + 1 until n) {
+                var dot = 0.0
+                for (i in k until m) dot += v[i - k] * r[i][c]
+                val scale = beta * dot
+                for (i in k until m) r[i][c] -= scale * v[i - k]
+            }
+
+            if (qtb != null) {
+                var dot = 0.0
+                for (i in k until m) dot += v[i - k] * qtb[i]
+                val scale = beta * dot
+                for (i in k until m) qtb[i] -= scale * v[i - k]
+            }
+        }
+
+        val rTrim = Array(kMax) { i -> r[i] }
+        val qtbTrim = qtb?.copyOf(kMax)
+        return rTrim to qtbTrim
+    }
+
+    /**
+     * Direct thin SVD (right singular vectors V and singular values sigma_0 >= ... >= sigma_{n-1} >= 0)
+     * of an m x n matrix via Householder QR reduction followed by one-sided Hestenes-Jacobi
+     * column orthogonalization on the compact min(m, n) x n upper-trapezoidal factor R.
+     *
+     * Never forms A^T A, preserving full precision for condition numbers up to ~1e15.
+     */
+    fun svdThin(rows: Array<DoubleArray>, maxSweeps: Int = 60): ThinSvdResult {
+        val (b, _) = householderQr(rows)
+        val rRows = b.size
+        val n = b[0].size
+        val v = Array(n) { i -> DoubleArray(n) { j -> if (i == j) 1.0 else 0.0 } }
+
+        for (sweep in 0 until maxSweeps) {
+            var converged = true
+            for (p in 0 until n) {
+                for (q in p + 1 until n) {
+                    var app = 0.0
+                    var aqq = 0.0
+                    var apq = 0.0
+                    for (i in 0 until rRows) {
+                        val bip = b[i][p]
+                        val biq = b[i][q]
+                        app += bip * bip
+                        aqq += biq * biq
+                        apq += bip * biq
+                    }
+                    val scale = sqrt(app * aqq)
+                    if (scale <= 0.0 || abs(apq) <= 1e-15 * scale) continue
+
+                    converged = false
+                    val tau = (aqq - app) / (2.0 * apq)
+                    val t = (if (tau >= 0.0) 1.0 else -1.0) / (abs(tau) + kotlin.math.hypot(1.0, tau))
+                    val c = 1.0 / kotlin.math.hypot(1.0, t)
+                    val s = t * c
+
+                    for (i in 0 until rRows) {
+                        val bip = b[i][p]
+                        val biq = b[i][q]
+                        b[i][p] = c * bip - s * biq
+                        b[i][q] = s * bip + c * biq
+                    }
+                    for (i in 0 until n) {
+                        val vip = v[i][p]
+                        val viq = v[i][q]
+                        v[i][p] = c * vip - s * viq
+                        v[i][q] = s * vip + c * viq
+                    }
+                }
+            }
+            if (converged) break
+        }
+
+        val rawSigmas = DoubleArray(n) { j ->
+            var sumSq = 0.0
+            for (i in 0 until rRows) {
+                val x = b[i][j]
+                sumSq += x * x
+            }
+            sqrt(sumSq)
+        }
+        val order = (0 until n).sortedByDescending { rawSigmas[it] }
+        val sortedSigmas = DoubleArray(n) { idx -> rawSigmas[order[idx]] }
+        val sortedVecs = Array(n) { idx ->
+            val col = order[idx]
+            DoubleArray(n) { row -> v[row][col] }
+        }
+        return ThinSvdResult(singularValues = sortedSigmas, rightSingularVectors = sortedVecs)
+    }
+
+    /**
+     * Solves the linear least-squares problem min_x ||A * x - b||_2 (m >= n) via Householder QR
+     * without forming normal equations A^T A, and reports exact singular values and condition number
+     * of R via [svdThin].
+     */
+    fun solveLeastSquaresQr(
+        rows: Array<DoubleArray>,
+        rhs: DoubleArray,
+        eps: Double = 1e-12
+    ): LeastSquaresQrResult {
+        val m = rows.size
+        val n = rows[0].size
+        require(m >= n) { "Overdetermined least squares requires m ($m) >= n ($n)" }
+
+        val (rMat, qtb) = householderQr(rows, rhs)
+        val svd = svdThin(rMat)
+        val cond = svd.conditionNumber()
+
+        var rScale = 0.0
+        for (i in 0 until n) {
+            for (j in i until n) {
+                val v = abs(rMat[i][j])
+                if (v > rScale) rScale = v
+            }
+        }
+        if (rScale <= 0.0 || !rScale.isFinite() || qtb == null) {
+            return LeastSquaresQrResult(null, svd.singularValues, cond)
+        }
+
+        val tol = eps * rScale
+        val x = DoubleArray(n)
+        for (i in n - 1 downTo 0) {
+            val diag = rMat[i][i]
+            if (abs(diag) < tol) {
+                return LeastSquaresQrResult(null, svd.singularValues, cond)
+            }
+            var sum = qtb[i]
+            for (j in i + 1 until n) {
+                sum -= rMat[i][j] * x[j]
+            }
+            val xi = sum / diag
+            if (!xi.isFinite()) return LeastSquaresQrResult(null, svd.singularValues, cond)
+            x[i] = xi
+        }
+        return LeastSquaresQrResult(x, svd.singularValues, cond)
+    }
+
     private fun arbitraryOrthogonal(u: Vec3): Vec3 {
         val ref = if (abs(u.z) < 0.9) Vec3.UNIT_Z else Vec3.UNIT_X
         return (u cross ref).normalized()
@@ -395,6 +583,55 @@ data class Svd3x3(
     val u: Mat3,
     val singularValues: Vec3,
     val v: Mat3
+)
+
+/**
+ * Direct thin SVD result sorted descending by singular value:
+ * - [singularValues][0] is sigma_max.
+ * - [singularValues].last() is sigma_min (nullspace for homogeneous DLT systems).
+ * - [rightSingularVectors][k] is the unit right singular vector v_k corresponding to [singularValues][k].
+ */
+data class ThinSvdResult(
+    val singularValues: DoubleArray,
+    val rightSingularVectors: Array<DoubleArray>
+) {
+    fun smallestRightSingularVector(): DoubleArray = rightSingularVectors.last()
+
+    fun maxSingularValue(): Double = singularValues.first()
+
+    fun minSingularValue(): Double = singularValues.last()
+
+    fun secondMinSingularValue(): Double =
+        if (singularValues.size >= 2) singularValues[singularValues.size - 2] else singularValues.first()
+
+    /** Full-rank condition number sigma_max / sigma_min (capped at 1e9 when near-singular). */
+    fun conditionNumber(): Double {
+        val sMax = maxSingularValue()
+        val sMin = minSingularValue()
+        if (sMax <= 1e-30) return 1.0
+        if (sMin <= 1e-14 * sMax) return 1e9
+        return sMax / sMin
+    }
+
+    /**
+     * Effective condition number sigma_max / sigma_{n-1} for rank-(n-1) homogeneous systems
+     * A * x = 0 (ignoring the 1D nullspace singularValues.last()).
+     */
+    fun homogeneousConditionNumber(): Double {
+        if (singularValues.size < 2) return 1.0
+        val sMax = maxSingularValue()
+        val sSecondMin = secondMinSingularValue()
+        if (sMax <= 1e-30) return 1.0
+        if (sSecondMin <= 1e-14 * sMax) return 1e9
+        return sMax / sSecondMin
+    }
+}
+
+/** Result of solving min_x ||A * x - b||_2 via Householder QR with exact SVD conditioning. */
+data class LeastSquaresQrResult(
+    val solution: DoubleArray?,
+    val singularValues: DoubleArray,
+    val conditionNumber: Double
 )
 
 /**

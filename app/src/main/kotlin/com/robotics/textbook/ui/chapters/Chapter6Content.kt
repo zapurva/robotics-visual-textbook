@@ -8,39 +8,43 @@ import com.robotics.textbook.ui.components.TextbookBlock
 import com.robotics.textbook.ui.components.TextbookChapter
 
 private val PINHOLE_SVG = """
-<svg viewBox="0 0 360 175" xmlns="http://www.w3.org/2000/svg">
-  <rect x="0" y="0" width="360" height="175" fill="#0B101B" rx="8"/>
+<svg viewBox="0 0 360 178" xmlns="http://www.w3.org/2000/svg">
+  <rect x="0" y="0" width="360" height="178" fill="#0B101B" rx="8"/>
   <!-- Optical axis +Z_C -->
   <line x1="28" y1="95" x2="335" y2="95" stroke="#38BDF8" stroke-width="1.4" stroke-dasharray="5,4"/>
   <text x="322" y="88" fill="#38BDF8" font-size="11" font-family="monospace">+Z_C</text>
-  <!-- Camera center O_C -->
+  <!-- Camera center O_C and downward +Y_C axis -->
   <circle cx="52" cy="95" r="4.5" fill="#F8FAFC"/>
-  <text x="36" y="114" fill="#F8FAFC" font-size="11" font-family="monospace">O_C</text>
+  <text x="30" y="89" fill="#F8FAFC" font-size="10.5" font-family="monospace">O_C</text>
+  <line x1="52" y1="99" x2="52" y2="124" stroke="#10B981" stroke-width="1.6"/>
+  <polygon points="52,126 48.5,120 55.5,120" fill="#10B981"/>
+  <text x="20" y="124" fill="#10B981" font-size="9.5" font-family="monospace">+Y_C</text>
   <!-- Virtual image plane at z = f -->
   <line x1="145" y1="30" x2="145" y2="155" stroke="#22D3EE" stroke-width="2.2"/>
-  <text x="118" y="22" fill="#22D3EE" font-size="10.5" font-family="sans-serif">Image plane (z = f)</text>
+  <text x="145" y="21" text-anchor="middle" fill="#22D3EE" font-size="10" font-family="sans-serif">Image plane (z = f)</text>
   <!-- Focal length brace -->
-  <line x1="52" y1="145" x2="145" y2="145" stroke="#94A3B8" stroke-width="1.2"/>
-  <line x1="52" y1="140" x2="52" y2="150" stroke="#94A3B8" stroke-width="1.2"/>
-  <line x1="145" y1="140" x2="145" y2="150" stroke="#94A3B8" stroke-width="1.2"/>
-  <text x="93" y="160" fill="#94A3B8" font-size="11" font-family="monospace">f</text>
+  <line x1="52" y1="148" x2="145" y2="148" stroke="#94A3B8" stroke-width="1.2"/>
+  <line x1="52" y1="143" x2="52" y2="153" stroke="#94A3B8" stroke-width="1.2"/>
+  <line x1="145" y1="143" x2="145" y2="153" stroke="#94A3B8" stroke-width="1.2"/>
+  <text x="98" y="164" text-anchor="middle" fill="#94A3B8" font-size="11" font-family="monospace">f</text>
   <!-- 3D world point P_C = (X, Y, Z) -->
   <circle cx="290" cy="38" r="4.8" fill="#FBBF24"/>
-  <text x="275" y="26" fill="#FBBF24" font-size="11" font-family="monospace">P_C (X,Y,Z)</text>
+  <text x="290" y="26" text-anchor="middle" fill="#FBBF24" font-size="10.5" font-family="monospace">P_C (X,Y,Z)</text>
   <!-- Depth drop line -->
   <line x1="290" y1="38" x2="290" y2="95" stroke="#FBBF24" stroke-width="1.2" stroke-dasharray="3,3"/>
-  <text x="295" y="70" fill="#FBBF24" font-size="10.5" font-family="monospace">Y</text>
+  <text x="296" y="70" fill="#FBBF24" font-size="10" font-family="monospace">−Y_C</text>
   <!-- Projection ray from P_C to O_C -->
   <line x1="52" y1="95" x2="290" y2="38" stroke="#F43F5E" stroke-width="1.8"/>
   <!-- Projected point on image plane: x=145, y=95 - (57 * 93 / 238) = 72.7 -->
   <circle cx="145" cy="72.7" r="4.2" fill="#F43F5E"/>
-  <text x="152" y="68" fill="#F43F5E" font-size="10.5" font-family="monospace">p = (f X/Z, f Y/Z)</text>
+  <line x1="141" y1="69" x2="124" y2="56" stroke="#F43F5E" stroke-width="1" stroke-dasharray="2,2"/>
+  <text x="12" y="52" fill="#F43F5E" font-size="9.5" font-family="monospace">p = (f X/Z, f Y/Z)</text>
   <!-- Principal point c -->
   <circle cx="145" cy="95" r="3" fill="#38BDF8"/>
   <text x="151" y="109" fill="#38BDF8" font-size="10" font-family="monospace">(c_x, c_y)</text>
   <!-- Depth Z label -->
-  <line x1="52" y1="128" x2="290" y2="128" stroke="#64748B" stroke-width="1"/>
-  <text x="195" y="124" fill="#94A3B8" font-size="10.5" font-family="monospace">Depth Z</text>
+  <line x1="52" y1="132" x2="290" y2="132" stroke="#64748B" stroke-width="1"/>
+  <text x="195" y="128" fill="#94A3B8" font-size="10.5" font-family="monospace">Depth Z</text>
 </svg>
 """.trimIndent()
 
@@ -54,7 +58,7 @@ private val DISTORTION_SVG = """
     <line x1="56" y1="0" x2="56" y2="72" stroke="#38BDF8" stroke-width="1"/>
     <line x1="0" y1="24" x2="84" y2="24" stroke="#38BDF8" stroke-width="1"/>
     <line x1="0" y1="48" x2="84" y2="48" stroke="#38BDF8" stroke-width="1"/>
-    <text x="12" y="92" fill="#38BDF8" font-size="10.5" font-family="monospace">Ideal (k₁=0)</text>
+    <text x="42" y="92" text-anchor="middle" fill="#38BDF8" font-size="9.5" font-family="monospace">Ideal (k₁=0)</text>
   </g>
   <!-- Barrel Distortion (k1 < 0) -->
   <g transform="translate(138,20)">
@@ -63,7 +67,7 @@ private val DISTORTION_SVG = """
     <path d="M 54,4 Q 59,36 54,68" fill="none" stroke="#FBBF24" stroke-width="1.1"/>
     <path d="M 4,26 Q 42,20 80,26" fill="none" stroke="#FBBF24" stroke-width="1.1"/>
     <path d="M 4,46 Q 42,52 80,46" fill="none" stroke="#FBBF24" stroke-width="1.1"/>
-    <text x="8" y="92" fill="#FBBF24" font-size="10.5" font-family="monospace">Barrel (k₁&lt;0)</text>
+    <text x="42" y="92" text-anchor="middle" fill="#FBBF24" font-size="9.5" font-family="monospace">Barrel (k₁&lt;0)</text>
   </g>
   <!-- Pincushion Distortion (k1 > 0) -->
   <g transform="translate(254,20)">
@@ -72,7 +76,7 @@ private val DISTORTION_SVG = """
     <path d="M 56,6 Q 50,36 56,66" fill="none" stroke="#C084FC" stroke-width="1.1"/>
     <path d="M 6,24 Q 42,31 78,24" fill="none" stroke="#C084FC" stroke-width="1.1"/>
     <path d="M 6,48 Q 42,41 78,48" fill="none" stroke="#C084FC" stroke-width="1.1"/>
-    <text x="-2" y="92" fill="#C084FC" font-size="10.5" font-family="monospace">Pincushion (k₁&gt;0)</text>
+    <text x="42" y="92" text-anchor="middle" fill="#C084FC" font-size="9.5" font-family="monospace">Pincushion (k₁&gt;0)</text>
   </g>
 </svg>
 """.trimIndent()
@@ -81,10 +85,10 @@ val CHAPTER_6_TEXTBOOK = TextbookChapter(
     number = 6,
     title = "Pinhole Camera, SE(3) & Lens Distortion",
     subtitle = "Welcome to Track 2! Extending Lie theory from pure rotations SO(3) to full 6-DOF rigid poses SE(3), deriving the projective pinhole camera model K[R|t], modeling Brown–Conrady lens distortion, and controlling your real Camera2 optics.",
-    prerequisites = "Track 1 (Chapters 1–2: SO(3), exp/log, left Jacobian J_l) plus basic 3D geometry and similar triangles.",
+    prerequisites = "Track 1 (Chapters 1–2: SO(3), Exp/Log, left Jacobian J_l) plus basic 3D geometry and similar triangles.",
     notation = listOf(
         NotationItem("""SE(3),\; \mathfrak{se}(3)""", "Special Euclidean group of 6-DOF rigid poses \\(T = \\begin{bmatrix}R & \\mathbf{t} \\\\ \\mathbf{0}^\\top & 1\\end{bmatrix}\\) and its twist Lie algebra."),
-        NotationItem("""\boldsymbol{\xi} = [\boldsymbol{\rho};\; \boldsymbol{\phi}] \in \mathbb{R}^6""", "6-DOF twist coordinates mapping to \\(SE(3)\\) via \\(\\exp([\\boldsymbol{\\xi}]_\\wedge)\\)."),
+        NotationItem("""\boldsymbol{\xi} = [\boldsymbol{\rho};\; \boldsymbol{\phi}] \in \mathbb{R}^6""", "6-DOF twist coordinates mapping to \\(SE(3)\\) via \\(\\mathrm{Exp}(\\boldsymbol{\\xi}) = \\exp([\\boldsymbol{\\xi}]_\\wedge)\\)."),
         NotationItem("""\{C\}""", "Computer-vision **Camera frame**: \\(+X_C\\) right, \\(+Y_C\\) down in the image, \\(+Z_C\\) forward along the optical axis."),
         NotationItem("""\mathbb{P}^2,\; \tilde{\mathbf{u}} \sim [u, v, 1]^\top""", "2D projective plane: homogeneous coordinates defined up to non-zero scale \\(\\lambda \\neq 0\\)."),
         NotationItem("""K \in \mathbb{R}^{3\times 3}""", "Camera **intrinsic matrix** containing focal lengths \\((f_x, f_y)\\) and principal point \\((c_x, c_y)\\) in pixels."),
@@ -106,11 +110,11 @@ Combining rotation \(R \in SO(3)\) and translation \(\mathbf{t} \in \mathbb{R}^3
             """Just like \(SO(3)\), \(SE(3)\) is a curved **Lie group** whose tangent space at the identity is the 6D Lie algebra \(\mathfrak{se}(3)\). Stacking a translational twist \(\boldsymbol{\rho} \in \mathbb{R}^3\) and rotation vector \(\boldsymbol{\phi} \in \mathbb{R}^3\) into \(\boldsymbol{\xi} = [\boldsymbol{\rho};\; \boldsymbol{\phi}] \in \mathbb{R}^6\):"""
         ),
         TextbookBlock.Equation(
-            latex = """[\boldsymbol{\xi}]_\wedge \triangleq \begin{bmatrix} [\boldsymbol{\phi}]_\times & \boldsymbol{\rho} \\ \mathbf{0}^\top & 0 \end{bmatrix} \in \mathfrak{se}(3) \implies \exp([\boldsymbol{\xi}]_\wedge) = \begin{bmatrix} \exp([\boldsymbol{\phi}]_\times) & J_l(\boldsymbol{\phi})\,\boldsymbol{\rho} \\ \mathbf{0}^\top & 1 \end{bmatrix}""",
+            latex = """[\boldsymbol{\xi}]_\wedge \triangleq \begin{bmatrix} [\boldsymbol{\phi}]_\times & \boldsymbol{\rho} \\ \mathbf{0}^\top & 0 \end{bmatrix} \in \mathfrak{se}(3) \implies \mathrm{Exp}(\boldsymbol{\xi}) = \exp([\boldsymbol{\xi}]_\wedge) = \begin{bmatrix} \mathrm{Exp}(\boldsymbol{\phi}) & J_l(\boldsymbol{\phi})\,\boldsymbol{\rho} \\ \mathbf{0}^\top & 1 \end{bmatrix}""",
             caption = "Exact exponential map on SE(3)! Notice that the translation block is J_l(φ) ρ—NOT simply ρ—because rotating while translating traces a circular screw arc."
         ),
         TextbookBlock.Derivation(
-            title = "Deriving exp([ξ]∧) on SE(3) and Why the Left Jacobian J_l(φ) Appears",
+            title = "Deriving Exp(ξ) = exp([ξ]∧) on SE(3) and Why the Left Jacobian J_l(φ) Appears",
             steps = listOf(
                 DerivationStep(
                     prose = """Compute successive powers of the block-upper-triangular \(4\times 4\) matrix \([\boldsymbol{\xi}]_\wedge = \begin{bmatrix} [\boldsymbol{\phi}]_\times & \boldsymbol{\rho} \\ \mathbf{0}^\top & 0 \end{bmatrix}\):""",
@@ -121,7 +125,7 @@ Combining rotation \(R \in SO(3)\) and translation \(\mathbf{t} \in \mathbb{R}^3
                     equationLatex = """\exp([\boldsymbol{\xi}]_\wedge) = \begin{bmatrix} \sum_{k=0}^\infty \frac{1}{k!}[\boldsymbol{\phi}]_\times^k & \left(\sum_{k=0}^\infty \frac{1}{(k+1)!}[\boldsymbol{\phi}]_\times^k\right)\boldsymbol{\rho} \\ \mathbf{0}^\top & 1 \end{bmatrix}"""
                 ),
                 DerivationStep(
-                    prose = """The top-left sum is Rodrigues' formula \(\exp([\boldsymbol{\phi}]_\times)\) from Chapter 2, and the top-right coefficient series \(\sum_{k=0}^\infty \frac{1}{(k+1)!}[\boldsymbol{\phi}]_\times^k\) is literally the **left Jacobian of \(SO(3)\)** \(J_l(\boldsymbol{\phi}) = J_r(-\boldsymbol{\phi})\)! Inverting the map for \(\log(T)\) simply recovers \(\boldsymbol{\phi} = \log(R)\) and \(\boldsymbol{\rho} = J_l^{-1}(\boldsymbol{\phi})\,\mathbf{t}\)."""
+                    prose = """The top-left sum is Rodrigues' formula \(\mathrm{Exp}(\boldsymbol{\phi}) = \exp([\boldsymbol{\phi}]_\times)\) from Chapter 2, and the top-right coefficient series \(\sum_{k=0}^\infty \frac{1}{(k+1)!}[\boldsymbol{\phi}]_\times^k\) is literally the **left Jacobian of \(SO(3)\)** \(J_l(\boldsymbol{\phi}) = J_r(-\boldsymbol{\phi})\)! Inverting the map for the vectorized logarithm \(\mathrm{Log}(T) = [\boldsymbol{\rho};\,\boldsymbol{\phi}] \in \mathbb{R}^6\) simply recovers \(\boldsymbol{\phi} = \mathrm{Log}(R)\) and \(\boldsymbol{\rho} = J_l^{-1}(\boldsymbol{\phi})\,\mathbf{t}\)."""
                 )
             )
         ),

@@ -8,8 +8,8 @@ import com.robotics.textbook.ui.components.TextbookBlock
 import com.robotics.textbook.ui.components.TextbookChapter
 
 private val ZHANG_IAC_SVG = """
-<svg viewBox="0 0 360 175" xmlns="http://www.w3.org/2000/svg">
-  <rect x="0" y="0" width="360" height="175" fill="#0B101B" rx="8"/>
+<svg viewBox="0 0 360 186" xmlns="http://www.w3.org/2000/svg">
+  <rect x="0" y="0" width="360" height="186" fill="#0B101B" rx="8"/>
   <!-- Camera optical center & image plane -->
   <circle cx="52" cy="88" r="4.5" fill="#F8FAFC"/>
   <text x="20" y="106" fill="#F8FAFC" font-size="9.5" font-family="monospace">Camera O</text>
@@ -20,7 +20,7 @@ private val ZHANG_IAC_SVG = """
   <!-- Rays from O through image plane to 3 tilted boards -->
   <line x1="52" y1="88" x2="215" y2="30" stroke="#64748B" stroke-width="1" stroke-dasharray="3,3"/>
   <line x1="52" y1="88" x2="265" y2="90" stroke="#64748B" stroke-width="1" stroke-dasharray="3,3"/>
-  <line x1="52" y1="88" x2="225" y2="148" stroke="#64748B" stroke-width="1" stroke-dasharray="3,3"/>
+  <line x1="52" y1="88" x2="225" y2="144" stroke="#64748B" stroke-width="1" stroke-dasharray="3,3"/>
 
   <!-- Board 1 -->
   <polygon points="188,18 258,28 242,60 172,48" fill="rgba(251,191,36,0.14)" stroke="#FBBF24" stroke-width="1.8"/>
@@ -32,12 +32,12 @@ private val ZHANG_IAC_SVG = """
   <text x="278" y="88" fill="#10B981" font-size="10" font-family="monospace">View 2 (H₂)</text>
   <text x="278" y="101" fill="#94A3B8" font-size="9" font-family="monospace">+2 eqs on ω</text>
 
-  <!-- Board 3 -->
-  <polygon points="182,126 254,116 266,152 194,160" fill="rgba(244,63,94,0.14)" stroke="#F43F5E" stroke-width="1.8"/>
-  <text x="272" y="138" fill="#F43F5E" font-size="10" font-family="monospace">View 3 (H₃)</text>
-  <text x="272" y="151" fill="#94A3B8" font-size="9" font-family="monospace">+2 eqs → 6≥5</text>
+  <!-- Board 3 (bottom vertex at y=156, leaving 22 px clearance above footer) -->
+  <polygon points="182,122 254,114 266,148 194,156" fill="rgba(244,63,94,0.14)" stroke="#F43F5E" stroke-width="1.8"/>
+  <text x="272" y="134" fill="#F43F5E" font-size="10" font-family="monospace">View 3 (H₃)</text>
+  <text x="272" y="147" fill="#94A3B8" font-size="9" font-family="monospace">+2 eqs → 6≥5</text>
 
-  <text x="16" y="166" fill="#CBD5E1" font-size="9.5" font-family="monospace">h₁ᵀωh₂ = 0   &amp;   h₁ᵀωh₁ = h₂ᵀωh₂  (distinct tilts!)</text>
+  <text x="180" y="177" text-anchor="middle" fill="#CBD5E1" font-size="9" font-family="monospace">h₁ᵀωh₂ = 0  &amp;  h₁ᵀωh₁ = h₂ᵀωh₂  (distinct tilts!)</text>
 </svg>
 """.trimIndent()
 
@@ -88,7 +88,7 @@ val CHAPTER_8_TEXTBOOK = TextbookChapter(
         NotationItem("""\omega^* = \omega^{-1} = K K^\top""", """**Dual Image of the Absolute Conic (DIAC)**—key invariant under pure camera rotations \(H_\infty = K R K^{-1}\)."""),
         NotationItem("""\mathbf{b} \in \mathbb{R}^6""", """Vectorized upper triangle \([B_{11}, B_{12}, B_{22}, B_{13}, B_{23}, B_{33}]^\top\) of \(\omega\) (5-vector when skew \(\gamma = 0\))."""),
         NotationItem("""V \in \mathbb{R}^{2M\times 6}""", """Stacked linear IAC constraint matrix from \(M\) planar homographies \(H_1, \dots, H_M\)."""),
-        NotationItem("""\delta\boldsymbol{\phi}_i \in \mathbb{R}^3""", """Left-tangent \(\mathfrak{so}(3)\) rotation update \(R_i \leftarrow \exp([\delta\boldsymbol{\phi}_i]_\times) R_i\) in nonlinear LM."""),
+        NotationItem("""\delta\boldsymbol{\phi}_i \in \mathbb{R}^3""", """Left-tangent \(\mathfrak{so}(3)\) rotation update \(R_i \leftarrow \mathrm{Exp}(\delta\boldsymbol{\phi}_i)\,R_i = \exp([\delta\boldsymbol{\phi}_i]_\times) R_i\) in nonlinear LM."""),
         NotationItem("""S = U - \sum_i W_i V_i^{-1} W_i^\top""", """**Schur complement** eliminating the \(6M\) pose variables to yield a tiny \(6\times 6\) intrinsics update.""")
     ),
     blocks = listOf(
@@ -128,7 +128,7 @@ Recall from Chapter 7 that a plane \(Z_W = 0\) maps to pixels via \(H = [\mathbf
                     equationLatex = """\mathbf{h}_p^\top \omega \mathbf{h}_q = \mathbf{v}_{pq}^\top \mathbf{b}, \quad \mathbf{v}_{pq} = \begin{bmatrix} h_{1p}h_{1q} \\ h_{1p}h_{2q}+h_{2p}h_{1q} \\ h_{2p}h_{2q} \\ h_{3p}h_{1q}+h_{1p}h_{3q} \\ h_{3p}h_{2q}+h_{2p}h_{3q} \\ h_{3p}h_{3q} \end{bmatrix}"""
                 ),
                 DerivationStep(
-                    prose = """**2. Pre-normalize pixel coordinates & stack \(M\) views:** Raw pixel homographies mix \(O(10^3)\) and \(O(1)\) entries, so quadratic entries of \(V^\top V\) span \(10^{12}\). Applying a centering/scaling similarity \(S\) with \(s = (W+H)/2\) so \(\tilde{H}_i = S H_i\) keeps all entries \(O(1)\). Stack 2 rows per view and take the smallest eigenvector of \(V^\top V\):""",
+                    prose = """**2. Pre-normalize pixel coordinates & stack \(M\) views:** Raw pixel homographies mix \(O(10^3)\) and \(O(1)\) entries. Applying a centering/scaling similarity \(S\) with \(s = (W+H)/2\) so \(\tilde{H}_i = S H_i\) keeps all entries \(O(1)\). Stack 2 jointly normalized rows per view and take the smallest right singular vector of \(V\) via direct thin SVD:""",
                     equationLatex = """\begin{bmatrix} \mathbf{v}_{12}(\tilde{H}_i)^\top \\ \mathbf{v}_{11}(\tilde{H}_i)^\top - \mathbf{v}_{22}(\tilde{H}_i)^\top \end{bmatrix} \tilde{\mathbf{b}} = \mathbf{0}, \qquad K = S^{-1}\tilde{K}"""
                 ),
                 DerivationStep(
@@ -151,10 +151,10 @@ Recall from Chapter 7 that a plane \(Z_W = 0\) maps to pixels via \(H = [\mathbf
         ),
         TextbookBlock.LabCheckpoint(
             title = "Break Zhang's Solver with Parallel Planes & Fix It with Schur-LM",
-            prompt = """Open the **Virtual Calibration Rig** sandbox!
+            prompt = """Open the **Virtual Rig** tab!
 • Tap **Parallel!** to replace the dataset with 4 pure-translation views and watch `κ(V)` explode into degeneracy.
 • Tap **5 Varied** and dial up radial barrel distortion `k₁ = -0.25`: see how closed-form Zhang leaves red residual vectors while **Schur-LM** collapses them into green sub-pixel dots and recovers `fx, fy, cx, cy, k₁, k₂`!""",
-            buttonLabel = "Launch Virtual Calibration Rig",
+            buttonLabel = "Launch Virtual Rig",
             targetLabKey = "sandbox"
         ),
 
