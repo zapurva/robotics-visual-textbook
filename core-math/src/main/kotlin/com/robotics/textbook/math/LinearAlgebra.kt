@@ -408,14 +408,35 @@ data class SymmetricEigenN(
 ) {
     fun smallestEigenvector(): DoubleArray = eigenvectors[0]
 
+    /** Smallest eigenvalue (eigenvalues are sorted ascending). */
+    fun minEigenvalue(): Double = eigenvalues.first()
+
+    /** Second-smallest eigenvalue (smallest non-null eigenvalue for rank-(n-1) homogeneous systems). */
+    fun secondMinEigenvalue(): Double = if (eigenvalues.size >= 2) eigenvalues[1] else eigenvalues.first()
+
+    /** Largest eigenvalue (eigenvalues are sorted ascending). */
+    fun maxEigenvalue(): Double = eigenvalues.last()
+
+    /**
+     * Singular-value condition number sqrt(lambda_max / lambda_min) for a full-rank
+     * positive semi-definite normal matrix A^T A.
+     */
+    fun conditionNumber(): Double {
+        val lMax = maxEigenvalue().coerceAtLeast(0.0)
+        val lMin = minEigenvalue().coerceAtLeast(0.0)
+        if (lMax <= 1e-30) return 1.0
+        if (lMin <= 1e-14 * lMax) return 1e9
+        return sqrt(lMax / lMin)
+    }
+
     /**
      * Effective singular-value condition number sigma_max / sigma_{n-1} for rank-(n-1)
      * homogeneous least-squares systems A * x = 0 (ignoring the 1D nullspace eigenvalue[0]).
      */
     fun homogeneousConditionNumber(): Double {
         if (eigenvalues.size < 2) return 1.0
-        val lMax = eigenvalues.last().coerceAtLeast(0.0)
-        val lMinNonNull = eigenvalues[1].coerceAtLeast(1e-30)
+        val lMax = maxEigenvalue().coerceAtLeast(0.0)
+        val lMinNonNull = secondMinEigenvalue().coerceAtLeast(1e-30)
         return sqrt(lMax / lMinNonNull)
     }
 }

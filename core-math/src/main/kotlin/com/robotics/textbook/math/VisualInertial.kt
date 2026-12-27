@@ -408,7 +408,8 @@ object VisualInertial {
             if (dt <= 1e-4) return null
             val rk = bodyRotationsWorld[k]
             val dpBar = unitlessPositionsWorld[k + 1] - unitlessPositionsWorld[k]
-            val rhsP = rk * pre.deltaP - (knownGravityWorld?.times(0.5 * dt * dt) ?: Vec3.ZERO)
+            // Moving -0.5*dt^2 * g_W from LHS to RHS adds +0.5*dt^2 * g_W when gravity is known
+            val rhsP = rk * pre.deltaP + (knownGravityWorld?.times(0.5 * dt * dt) ?: Vec3.ZERO)
 
             // Position equation (3 rows):
             //   -dt * v_k - 0.5*dt^2 * g_W + dpBar * s = R_k * deltaP
@@ -424,7 +425,8 @@ object VisualInertial {
             // Internal velocity linkage to next interval k+1 (if k < nInt - 1):
             //   -v_k + v_{k+1} - dt * g_W = R_k * deltaV
             if (k < nInt - 1) {
-                val rhsV = rk * pre.deltaV - (knownGravityWorld?.times(dt) ?: Vec3.ZERO)
+                // Moving -dt * g_W from LHS to RHS adds +dt * g_W when gravity is known
+                val rhsV = rk * pre.deltaV + (knownGravityWorld?.times(dt) ?: Vec3.ZERO)
                 for (axis in 0 until 3) {
                     val row = DoubleArray(nVars)
                     row[3 * k + axis] = -1.0
@@ -453,9 +455,7 @@ object VisualInertial {
 
         // Inspect conditioning of A^T A (detects constant-velocity scale unobservability!)
         val eig = LinearAlgebra.jacobiSymmetricEigen(ata, maxSweeps = 60)
-        val lMax = eig.eigenvalues.first().coerceAtLeast(1e-15)
-        val lMin = eig.eigenvalues.last().coerceAtLeast(0.0)
-        val cond = if (lMin > 1e-14) sqrt(lMax / lMin) else 1e9
+        val cond = eig.conditionNumber()
 
         val sol = LinearAlgebra.solveLinearSystem(ata, atb, eps = 1e-12) ?: return VioScaleInitResult(
             metricScale = Double.NaN,

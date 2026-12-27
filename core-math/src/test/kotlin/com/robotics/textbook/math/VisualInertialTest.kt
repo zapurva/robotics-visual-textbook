@@ -114,6 +114,10 @@ class VisualInertialTest {
         assertNotNull(resExcited)
         resExcited!!
         assertTrue("Excited trajectory must have observable scale (cond=${resExcited.conditionNumber})", resExcited.isScaleObservable)
+        assertTrue(
+            "Excited VIO condition number must be in [1, 250) (got ${resExcited.conditionNumber})",
+            resExcited.conditionNumber >= 1.0 && resExcited.conditionNumber < 250.0
+        )
         assertEquals(1.65, resExcited.metricScale, 0.04)
         assertEquals(9.81, resExcited.gravityNorm, 0.15)
         assertTrue("Gravity vector should match (0,0,-9.81)", (resExcited.gravityWorld - Vec3(0.0, 0.0, -9.81)).norm() < 0.25)
@@ -130,7 +134,77 @@ class VisualInertialTest {
         resConst!!
         assertFalse(
             "Constant-velocity motion must flag unobservable scale (cond=${resConst.conditionNumber}, scale=${resConst.metricScale})",
-            resConst.isScaleObservable && abs(resConst.metricScale - 1.65) < 0.05
+            resConst.isScaleObservable
         )
+        assertTrue(
+            "Constant-velocity condition number must exceed 250 (got ${resConst.conditionNumber})",
+            resConst.conditionNumber > 250.0
+        )
+    }
+
+    @Test
+    fun linearVioInitializationWithKnownGravityRecoversMetricScaleForThreeAndFourKeyframes() {
+        val trueScale = 1.65
+        val excited = VisualInertial.simulateVioTrajectory(trueScaleMeters = trueScale, excitationAccel = 2.6)
+        val gKnown = excited.trueGravityWorld
+
+        // 4 keyframes (3 preintegrated intervals) with known gravity
+        val res4 = VisualInertial.solveMetricScaleAndGravity(
+            bodyRotationsWorld = excited.bodyRotations,
+            unitlessPositionsWorld = excited.unitlessPositions,
+            preintegrations = excited.preintegrations,
+            knownGravityWorld = gKnown
+        )
+        assertNotNull(res4)
+        res4!!
+        assertTrue("Known-gravity 4-KF trajectory must be observable (cond=${res4.conditionNumber})", res4.isScaleObservable)
+        assertTrue("Condition number must lie in [1, 250) (got ${res4.conditionNumber})", res4.conditionNumber >= 1.0 && res4.conditionNumber < 250.0)
+        assertEquals(trueScale, res4.metricScale, 0.03)
+        assertTrue("Residual RMS should be tiny (got ${res4.residualRmsMeters} m)", res4.residualRmsMeters < 0.03)
+        assertEquals(4, res4.velocitiesWorld.size)
+
+        // 3 keyframes (2 preintegrated intervals, matching Live VIO) with known gravity
+        val res3 = VisualInertial.solveMetricScaleAndGravity(
+            bodyRotationsWorld = excited.bodyRotations.take(3),
+            unitlessPositionsWorld = excited.unitlessPositions.take(3),
+            preintegrations = excited.preintegrations.take(2),
+            knownGravityWorld = gKnown
+        )
+        assertNotNull(res3)
+        res3!!
+        assertTrue("Known-gravity 3-KF trajectory must be observable (cond=${res3.conditionNumber})", res3.isScaleObservable)
+        assertTrue("Condition number must lie in [1, 250) (got ${res3.conditionNumber})", res3.conditionNumber >= 1.0 && res3.conditionNumber < 250.0)
+        assertEquals(trueScale, res3.metricScale, 0.03)
+        assertTrue("Residual RMS should be tiny (got ${res3.residualRmsMeters} m)", res3.residualRmsMeters < 0.03)
+        assertEquals(3, res3.velocitiesWorld.size)
+
+        // Constant velocity with known gravity must still be flagged unobservable!
+        val constVel = VisualInertial.simulateVioTrajectory(trueScaleMeters = trueScale, excitationAccel = 0.0)
+        val resConstKnownG = VisualInertial.solveMetricScaleAndGravity(
+            bodyRotationsWorld = constVel.bodyRotations.take(3),
+            unitlessPositionsWorld = constVel.unitlessPositions.take(3),
+            preintegrations = constVel.preintegrations.take(2),
+            knownGravityWorld = gKnown
+        )
+        assertNotNull(resConstKnownG)
+        resConstKnownG!!
+        assertFalse("Constant velocity with known gravity must remain unobservable", resConstKnownG.isScaleObservable)
+        assertTrue("Constant velocity condition number must exceed 250 (got ${resConstKnownG.conditionNumber})", resConstKnownG.conditionNumber > 250.0)
+    }
+
+    @Test
+    fun symmetricEigenAccessorsAndConditionNumbersFollowAscendingOrder() {
+        val diag = arrayOf(
+            doubleArrayOf(4.0, 0.0, 0.0, 0.0),
+            doubleArrayOf(0.0, 0.01, 0.0, 0.0),
+            doubleArrayOf(0.0, 0.0, 9.0, 0.0),
+            doubleArrayOf(0.0, 0.0, 0.0, 1.0)
+        )
+        val eig = LinearAlgebra.jacobiSymmetricEigen(diag)
+        assertEquals(0.01, eig.minEigenvalue(), 1e-12)
+        assertEquals(1.0, eig.secondMinEigenvalue(), 1e-12)
+        assertEquals(9.0, eig.maxEigenvalue(), 1e-12)
+        assertEquals(30.0, eig.conditionNumber(), 1e-9)
+        assertEquals(3.0, eig.homogeneousConditionNumber(), 1e-9)
     }
 }

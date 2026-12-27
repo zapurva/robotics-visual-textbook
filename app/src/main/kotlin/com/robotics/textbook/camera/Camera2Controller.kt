@@ -20,6 +20,9 @@ import com.robotics.textbook.math.DistortionCoeffs
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 
 /** Static optical & hardware capabilities queried from Android Camera2 characteristics. */
@@ -96,6 +99,11 @@ class Camera2Controller(context: Context) {
     private val _telemetry = MutableStateFlow(CameraTelemetry())
     val telemetry: StateFlow<CameraTelemetry> = _telemetry.asStateFlow()
 
+    private val lifecycleLock = Any()
+    private val openCloseLock = Semaphore(1)
+
+    @Volatile private var sessionGeneration: Long = 0L
+    private var activeOpenSettler: (() -> Unit)? = null
     private var bgThread: HandlerThread? = null
     private var bgHandler: Handler? = null
     private var cameraDevice: CameraDevice? = null
@@ -106,9 +114,9 @@ class Camera2Controller(context: Context) {
     @Volatile private var focusDiopters = 0.0f
     @Volatile private var oisEnabled = false
 
-    private var lastFrameNs = 0L
-    private var lastEmitNs = 0L
-    private var smoothedFps = 0.0
+    @Volatile private var lastFrameNs = 0L
+    @Volatile private var lastEmitNs = 0L
+    @Volatile private var smoothedFps = 0.0
 
     private fun inspectPrimaryBackCamera(): CameraHardwareProfile {
         return try {
@@ -209,69 +217,161 @@ class Camera2Controller(context: Context) {
     @SuppressLint("MissingPermission")
     fun start(surfaceTexture: SurfaceTexture) {
         stop()
+
+        val acquired = try {
+            openCloseLock.tryAcquire(1500, TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
+        }
+        if (!acquired) {
+            val msg = "Timed out waiting for previous Camera2 close"
+            CrashStore.logError("Camera2", msg)
+            _telemetry.value = _telemetry.value.copy(streaming = false, errorMessage = msg)
+            return
+        }
+
+        val openSettled = AtomicBoolean(false)
+        val settleOpen: () -> Unit = {
+            if (openSettled.compareAndSet(false, true)) {
+                openCloseLock.release()
+            }
+        }
+
+        var localThread: HandlerThread? = null
+        var localSurface: Surface? = null
+        var startedGen = 0L
+
         try {
             val thread = HandlerThread("Camera2LabThread").also { it.start() }
-            bgThread = thread
+            localThread = thread
             val handler = Handler(thread.looper)
-            bgHandler = handler
 
             surfaceTexture.setDefaultBufferSize(profile.previewSize.width, profile.previewSize.height)
-            previewSurface = Surface(surfaceTexture)
+            val surface = Surface(surfaceTexture)
+            localSurface = surface
+
+            val gen = synchronized(lifecycleLock) {
+                val nextGen = ++sessionGeneration
+                activeOpenSettler = settleOpen
+                bgThread = thread
+                bgHandler = handler
+                previewSurface = surface
+                nextGen
+            }
+            startedGen = gen
 
             cameraManager.openCamera(
                 profile.cameraId,
                 object : CameraDevice.StateCallback() {
                     override fun onOpened(device: CameraDevice) {
-                        cameraDevice = device
-                        createSession(device, handler)
+                        val surfaceToUse: Surface? = synchronized(lifecycleLock) {
+                            if (gen != sessionGeneration || previewSurface == null) {
+                                null
+                            } else {
+                                cameraDevice = device
+                                previewSurface
+                            }
+                        }
+                        if (surfaceToUse == null) {
+                            try {
+                                device.close()
+                            } catch (_: Exception) {
+                            }
+                            settleOpen()
+                            return
+                        }
+                        settleOpen()
+                        createSession(device, surfaceToUse, handler, gen)
                     }
 
                     override fun onDisconnected(device: CameraDevice) {
-                        device.close()
-                        cameraDevice = null
-                        _telemetry.value = _telemetry.value.copy(streaming = false)
+                        try {
+                            device.close()
+                        } catch (_: Exception) {
+                        }
+                        settleOpen()
+                        teardownIfGeneration(gen, errorMessage = null)
                     }
 
                     override fun onError(device: CameraDevice, error: Int) {
-                        device.close()
-                        cameraDevice = null
+                        try {
+                            device.close()
+                        } catch (_: Exception) {
+                        }
+                        settleOpen()
                         val msg = "Camera2 open error code $error"
                         CrashStore.logError("Camera2", msg)
-                        _telemetry.value = _telemetry.value.copy(streaming = false, errorMessage = msg)
+                        teardownIfGeneration(gen, errorMessage = msg)
                     }
                 },
                 handler
             )
         } catch (e: Exception) {
+            settleOpen()
             CrashStore.logError("Camera2", "start() exception: ${e.message}")
-            _telemetry.value = _telemetry.value.copy(streaming = false, errorMessage = e.message)
+            if (startedGen != 0L) {
+                teardownIfGeneration(startedGen, errorMessage = e.message)
+            } else {
+                try {
+                    localSurface?.release()
+                } catch (_: Exception) {
+                }
+                localThread?.quitSafely()
+                _telemetry.value = _telemetry.value.copy(streaming = false, errorMessage = e.message)
+            }
         }
     }
 
-    private fun createSession(device: CameraDevice, handler: Handler) {
-        val surface = previewSurface ?: return
+    private fun createSession(
+        device: CameraDevice,
+        surface: Surface,
+        handler: Handler,
+        gen: Long
+    ) {
+        if (gen != sessionGeneration) return
         try {
             @Suppress("DEPRECATION")
             device.createCaptureSession(
                 listOf(surface),
                 object : CameraCaptureSession.StateCallback() {
                     override fun onConfigured(session: CameraCaptureSession) {
-                        captureSession = session
-                        applyRepeatingRequest()
+                        val accepted = synchronized(lifecycleLock) {
+                            if (gen == sessionGeneration && cameraDevice === device && previewSurface != null) {
+                                captureSession = session
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        if (!accepted) {
+                            try {
+                                session.close()
+                            } catch (_: Exception) {
+                            }
+                            return
+                        }
+                        applyRepeatingRequest(expectedGeneration = gen)
                         CrashStore.logInfo("Camera2", "Preview session active (cam=${profile.cameraId}, ${profile.previewSize.width}x${profile.previewSize.height})")
                     }
 
                     override fun onConfigureFailed(session: CameraCaptureSession) {
+                        try {
+                            session.close()
+                        } catch (_: Exception) {
+                        }
                         val msg = "Camera2 session configuration failed"
                         CrashStore.logError("Camera2", msg)
-                        _telemetry.value = _telemetry.value.copy(streaming = false, errorMessage = msg)
+                        teardownIfGeneration(gen, errorMessage = msg)
                     }
                 },
                 handler
             )
         } catch (e: Exception) {
-            CrashStore.logError("Camera2", "createSession exception: ${e.message}")
-            _telemetry.value = _telemetry.value.copy(streaming = false, errorMessage = e.message)
+            if (gen == sessionGeneration) {
+                CrashStore.logError("Camera2", "createSession exception: ${e.message}")
+                teardownIfGeneration(gen, errorMessage = e.message)
+            }
         }
     }
 
@@ -282,15 +382,36 @@ class Camera2Controller(context: Context) {
         applyRepeatingRequest()
     }
 
-    private fun applyRepeatingRequest() {
-        val device = cameraDevice ?: return
-        val session = captureSession ?: return
-        val surface = previewSurface ?: return
-        val handler = bgHandler ?: return
+    private data class ActivePipeline(
+        val generation: Long,
+        val device: CameraDevice,
+        val session: CameraCaptureSession,
+        val surface: Surface,
+        val handler: Handler
+    )
+
+    private data class TeardownSnapshot(
+        val session: CameraCaptureSession?,
+        val device: CameraDevice?,
+        val surface: Surface?,
+        val thread: HandlerThread?,
+        val settler: (() -> Unit)?
+    )
+
+    private fun applyRepeatingRequest(expectedGeneration: Long? = null) {
+        val pipeline = synchronized(lifecycleLock) {
+            val gen = sessionGeneration
+            if (expectedGeneration != null && gen != expectedGeneration) return
+            val device = cameraDevice ?: return
+            val session = captureSession ?: return
+            val surface = previewSurface ?: return
+            val handler = bgHandler ?: return
+            ActivePipeline(gen, device, session, surface, handler)
+        }
 
         try {
-            val req = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
-                addTarget(surface)
+            val req = pipeline.device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+                addTarget(pipeline.surface)
                 if (manualFocusEnabled) {
                     set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
                     set(CaptureRequest.LENS_FOCUS_DISTANCE, focusDiopters)
@@ -307,7 +428,7 @@ class Camera2Controller(context: Context) {
                 set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
             }
 
-            session.setRepeatingRequest(
+            pipeline.session.setRepeatingRequest(
                 req.build(),
                 object : CameraCaptureSession.CaptureCallback() {
                     override fun onCaptureCompleted(
@@ -315,6 +436,7 @@ class Camera2Controller(context: Context) {
                         request: CaptureRequest,
                         result: TotalCaptureResult
                     ) {
+                        if (pipeline.generation != sessionGeneration) return
                         val ts = result.get(CaptureResult.SENSOR_TIMESTAMP) ?: System.nanoTime()
                         if (lastFrameNs > 0L && ts > lastFrameNs) {
                             val instFps = (1e9 / (ts - lastFrameNs)).coerceIn(1.0, 120.0)
@@ -329,6 +451,7 @@ class Camera2Controller(context: Context) {
                             val focus = result.get(CaptureResult.LENS_FOCUS_DISTANCE) ?: 0f
                             val ois = result.get(CaptureResult.LENS_OPTICAL_STABILIZATION_MODE) ==
                                 CaptureResult.LENS_OPTICAL_STABILIZATION_MODE_ON
+                            if (pipeline.generation != sessionGeneration) return
                             _telemetry.value = CameraTelemetry(
                                 streaming = true,
                                 fps = smoothedFps,
@@ -343,31 +466,129 @@ class Camera2Controller(context: Context) {
                         }
                     }
                 },
-                handler
+                pipeline.handler
             )
         } catch (e: Exception) {
-            CrashStore.logWarn("Camera2", "applyRepeatingRequest failed: ${e.message}")
+            if (pipeline.generation == sessionGeneration) {
+                CrashStore.logWarn("Camera2", "applyRepeatingRequest failed: ${e.message}")
+            }
+        }
+    }
+
+    private fun teardownIfGeneration(expectedGen: Long, errorMessage: String?) {
+        val snapshot = synchronized(lifecycleLock) {
+            if (expectedGen != sessionGeneration) {
+                null
+            } else {
+                sessionGeneration++
+                val snap = TeardownSnapshot(
+                    session = captureSession,
+                    device = cameraDevice,
+                    surface = previewSurface,
+                    thread = bgThread,
+                    settler = activeOpenSettler
+                )
+                captureSession = null
+                cameraDevice = null
+                previewSurface = null
+                bgThread = null
+                bgHandler = null
+                activeOpenSettler = null
+                lastFrameNs = 0L
+                lastEmitNs = 0L
+                smoothedFps = 0.0
+                snap
+            }
+        } ?: return
+
+        try {
+            snapshot.session?.close()
+        } catch (_: Exception) {
+        }
+        try {
+            snapshot.device?.close()
+        } catch (_: Exception) {
+        }
+        try {
+            snapshot.surface?.release()
+        } catch (_: Exception) {
+        }
+        val thread = snapshot.thread
+        thread?.quitSafely()
+        if (thread != null && Thread.currentThread() !== thread) {
+            try {
+                thread.join(500)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+        }
+        _telemetry.value = if (errorMessage != null) {
+            _telemetry.value.copy(streaming = false, errorMessage = errorMessage)
+        } else {
+            _telemetry.value.copy(streaming = false)
         }
     }
 
     fun stop() {
+        val snapshot = synchronized(lifecycleLock) {
+            sessionGeneration++
+            val snap = TeardownSnapshot(
+                session = captureSession,
+                device = cameraDevice,
+                surface = previewSurface,
+                thread = bgThread,
+                settler = activeOpenSettler
+            )
+            captureSession = null
+            cameraDevice = null
+            previewSurface = null
+            bgThread = null
+            bgHandler = null
+            activeOpenSettler = null
+            lastFrameNs = 0L
+            lastEmitNs = 0L
+            smoothedFps = 0.0
+            snap
+        }
+
         try {
-            captureSession?.close()
+            snapshot.session?.close()
         } catch (_: Exception) {
         }
-        captureSession = null
         try {
-            cameraDevice?.close()
+            snapshot.device?.close()
         } catch (_: Exception) {
         }
-        cameraDevice = null
-        previewSurface?.release()
-        previewSurface = null
-        bgThread?.quitSafely()
-        bgThread = null
-        bgHandler = null
-        lastFrameNs = 0L
-        smoothedFps = 0.0
+
+        // Wait for any in-flight openCamera() callback to finish on bgThread and close its stale
+        // CameraDevice before releasing the preview surface and quitting the HandlerThread.
+        val thread = snapshot.thread
+        if (thread != null && Thread.currentThread() !== thread) {
+            val acquired = try {
+                openCloseLock.tryAcquire(1500, TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                false
+            }
+            if (acquired) {
+                openCloseLock.release()
+            } else {
+                snapshot.settler?.invoke()
+            }
+        }
+
+        try {
+            snapshot.surface?.release()
+        } catch (_: Exception) {
+        }
+        thread?.quitSafely()
+        if (thread != null && Thread.currentThread() !== thread) {
+            try {
+                thread.join(500)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+        }
         _telemetry.value = _telemetry.value.copy(streaming = false)
     }
 }
