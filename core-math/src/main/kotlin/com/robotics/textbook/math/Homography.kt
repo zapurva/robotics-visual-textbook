@@ -11,7 +11,8 @@ data class HomographyResult(
     val hInverse: Mat3?,
     val rmsReprojectionError: Double,
     val conditionNumber: Double,
-    val normalized: Boolean
+    val normalized: Boolean,
+    val isDegenerate: Boolean = false
 )
 
 /**
@@ -89,7 +90,8 @@ object HomographySolver {
 
     /**
      * Solves for the 8-DOF planar homography H mapping [src] -> [dst] via Direct Linear Transform (DLT):
-     *   dst_i~ x (H * src_i~) = 0  =>  A * h = 0  (2N x 9 homogeneous system).
+     *   dst_i~ x (H * src_i~) = 0  =>  A * h = 0  (2N x 9 homogeneous system),
+     * using direct Householder QR + thin SVD without forming A^T A.
      *
      * Set [normalize] = true for Hartley-normalized DLT (recommended), or false to inspect
      * the dramatic conditioning degradation of raw pixel coordinates.
@@ -107,35 +109,38 @@ object HomographySolver {
         val srcUse = if (normalize) src.map { apply(tSrc, it) ?: return null } else src
         val dstUse = if (normalize) dst.map { apply(tDst, it) ?: return null } else dst
 
-        // Accumulate 9x9 normal matrix A^T A directly without allocating 2N x 9
-        val ata = Array(9) { DoubleArray(9) }
-        val r1 = DoubleArray(9)
-        val r2 = DoubleArray(9)
-
+        // Build 2N x 9 DLT matrix A directly (never forming A^T A)
+        val aRows = Array(2 * srcUse.size) { DoubleArray(9) }
         for (i in srcUse.indices) {
             val x = srcUse[i].x
             val y = srcUse[i].y
             val xp = dstUse[i].x
             val yp = dstUse[i].y
 
+            val r1 = aRows[2 * i]
             r1[0] = -x; r1[1] = -y; r1[2] = -1.0
-            r1[3] = 0.0; r1[4] = 0.0; r1[5] = 0.0
             r1[6] = xp * x; r1[7] = xp * y; r1[8] = xp
 
-            r2[0] = 0.0; r2[1] = 0.0; r2[2] = 0.0
+            val r2 = aRows[2 * i + 1]
             r2[3] = -x; r2[4] = -y; r2[5] = -1.0
             r2[6] = yp * x; r2[7] = yp * y; r2[8] = yp
-
-            for (a in 0 until 9) {
-                for (b in a until 9) {
-                    ata[a][b] += r1[a] * r1[b] + r2[a] * r2[b]
-                }
-            }
         }
-        for (a in 0 until 9) for (b in 0 until a) ata[a][b] = ata[b][a]
 
-        val eigen = LinearAlgebra.jacobiSymmetricEigen(ata)
-        val hv = eigen.smallestEigenvector()
+        val svd = LinearAlgebra.svdThin(aRows)
+        val sMax = svd.maxSingularValue()
+        val sSecondMin = svd.secondMinSingularValue()
+        val cond = svd.homogeneousConditionNumber()
+        if (sMax <= 1e-15) return null
+
+        // Rank deficiency (e.g. >= 3 collinear points) collapses sigma_8 / sigma_1
+        val rankDeficient = if (normalize) {
+            sSecondMin < 1e-7 * sMax
+        } else {
+            sSecondMin < 1e-13 * sMax
+        }
+        if (rankDeficient) return null
+
+        val hv = svd.smallestRightSingularVector()
         val hNorm = Mat3(
             hv[0], hv[1], hv[2],
             hv[3], hv[4], hv[5],
@@ -155,7 +160,14 @@ object HomographySolver {
             else -> sqrt(hRaw.frobeniusNormSq()).coerceAtLeast(1e-12)
         }
         val h = hRaw * (1.0 / scaleDiv)
-        val hInv = LinearAlgebra.invert3x3(h)
+        val hFrob = sqrt(h.frobeniusNormSq()).coerceAtLeast(1e-12)
+        val hInv = if (abs(h.det()) > 1e-11 * hFrob * hFrob * hFrob) {
+            LinearAlgebra.invert3x3(h)
+        } else {
+            null
+        }
+        // Reject singular (non-invertible) homographies on normalized DLT
+        if (normalize && hInv == null) return null
 
         var errSqSum = 0.0
         for (i in src.indices) {
@@ -163,13 +175,15 @@ object HomographySolver {
             errSqSum += (proj - dst[i]).normSq()
         }
         val rms = sqrt(errSqSum / src.size)
+        val degenerate = hInv == null || (normalize && cond > 1e4)
 
         return HomographyResult(
             h = h,
             hInverse = hInv,
             rmsReprojectionError = rms,
-            conditionNumber = eigen.homogeneousConditionNumber(),
-            normalized = normalize
+            conditionNumber = cond,
+            normalized = normalize,
+            isDegenerate = degenerate
         )
     }
 

@@ -98,4 +98,38 @@ class HomographyTest {
 
         assertEquals(crBefore, crAfter, 1e-9)
     }
+
+    @Test
+    fun solveDltRejectsCollinearPointsAndSingularHomography() {
+        // Three collinear points on y = 0 -> rank-deficient / singular H
+        val srcCollinear = listOf(Vec2(0.0, 0.0), Vec2(1.0, 0.0), Vec2(2.0, 0.0), Vec2(1.0, 1.0))
+        val dst = listOf(Vec2(100.0, 100.0), Vec2(200.0, 100.0), Vec2(300.0, 100.0), Vec2(200.0, 220.0))
+        val res = HomographySolver.solveDlt(srcCollinear, dst, normalize = true)
+        assertTrue("Collinear 4-point quad must return null or degenerate", res == null || res.isDegenerate)
+    }
+
+    @Test
+    fun svdThinAndScaledSolveLinearSystemHandleExtremeScales() {
+        // Matrix with kappa(A) = sqrt(2) * 1e10 (A^T A destroys sigma_2 completely!)
+        val a = arrayOf(
+            doubleArrayOf(1.0, 1.0),
+            doubleArrayOf(1e-10, 0.0),
+            doubleArrayOf(0.0, 1e-10)
+        )
+        val svd = LinearAlgebra.svdThin(a)
+        assertEquals(kotlin.math.sqrt(2.0), svd.maxSingularValue(), 1e-12)
+        assertEquals(1e-10, svd.minSingularValue(), 1e-16)
+        assertTrue("Direct thin SVD must preserve high conditioning", svd.conditionNumber() > 1e8)
+
+        // Tiny-scaled nonsingular 2x2 system: relative pivot threshold must NOT falsely reject it
+        val tinyA = arrayOf(
+            doubleArrayOf(2e-15, 1e-15),
+            doubleArrayOf(1e-15, 3e-15)
+        )
+        val tinyB = doubleArrayOf(5e-15, 10e-15)
+        val x = LinearAlgebra.solveLinearSystem(tinyA, tinyB)
+        assertNotNull("Relative pivot eps must solve uniformly tiny nonsingular system", x)
+        assertEquals(1.0, x!![0], 1e-9)
+        assertEquals(3.0, x[1], 1e-9)
+    }
 }

@@ -49,7 +49,9 @@ data class ImuPreintegration(
 data class HandEyeRotationResult(
     val rCamFromBody: SO3,
     val rmsAxisErrorDeg: Double,
-    val pairCount: Int
+    val pairCount: Int,
+    val isDegenerate: Boolean = false,
+    val axisExcitationRatio: Double = 1.0
 )
 
 /** Result of linear Visual-Inertial metric scale & gravity recovery (VINS-Mono / Martinelli style). */
@@ -351,6 +353,13 @@ object VisualInertial {
             b20 += pc.z * pb.x; b21 += pc.z * pb.y; b22 += pc.z * pb.z
         }
         val bMat = Mat3(b00, b01, b02, b10, b11, b12, b20, b21, b22)
+        val svd = LinearAlgebra.svd3x3(bMat)
+        val s0 = svd.singularValues.x
+        val s1 = svd.singularValues.y
+        if (!s0.isFinite() || s0 <= 1e-12) return null
+        val axisRatio = (s1 / s0).coerceIn(0.0, 1.0)
+        // Single-axis (planar) motion leaves rotation about that shared axis unobservable
+        val isDegenerate = s1 < 1e-2 * s0
         val rCb = LinearAlgebra.closestRotationSO3(bMat)
 
         var errSq = 0.0
@@ -362,7 +371,9 @@ object VisualInertial {
         return HandEyeRotationResult(
             rCamFromBody = rCb,
             rmsAxisErrorDeg = sqrt(errSq / valid.size),
-            pairCount = valid.size
+            pairCount = valid.size,
+            isDegenerate = isDegenerate,
+            axisExcitationRatio = axisRatio
         )
     }
 
@@ -376,7 +387,8 @@ object VisualInertial {
      *  - [knownGravityWorld]: optional known gravity vector g_W in the visual world frame
      *    (allows solving even with N = 3 keyframes; if null, jointly solves for g_W in R^3 requiring N >= 4).
      *
-     * Solves the linear least-squares system A * x = b for velocities v_0..v_{N-2}, (optional g_W), and scale s.
+     * Solves the linear least-squares system A * x = b for velocities v_0..v_{N-2}, (optional g_W), and scale s
+     * via direct Householder QR (without forming normal equations A^T A).
      */
     fun solveMetricScaleAndGravity(
         bodyRotationsWorld: List<SO3>,
@@ -438,26 +450,14 @@ object VisualInertial {
             }
         }
 
-        // Form normal equations A^T A x = A^T b
-        val ata = Array(nVars) { DoubleArray(nVars) }
-        val atb = DoubleArray(nVars)
-        for (r in aRows.indices) {
-            val row = aRows[r]
-            val bv = bVals[r]
-            for (i in 0 until nVars) {
-                atb[i] += row[i] * bv
-                for (j in i until nVars) {
-                    ata[i][j] += row[i] * row[j]
-                }
-            }
-        }
-        for (i in 0 until nVars) for (j in 0 until i) ata[i][j] = ata[j][i]
-
-        // Inspect conditioning of A^T A (detects constant-velocity scale unobservability!)
-        val eig = LinearAlgebra.jacobiSymmetricEigen(ata, maxSweeps = 60)
-        val cond = eig.conditionNumber()
-
-        val sol = LinearAlgebra.solveLinearSystem(ata, atb, eps = 1e-12) ?: return VioScaleInitResult(
+        // Solve min ||A x - b||_2 directly via Householder QR and inspect exact SVD conditioning of R
+        val qrRes = LinearAlgebra.solveLeastSquaresQr(
+            rows = aRows.toTypedArray(),
+            rhs = bVals.toDoubleArray(),
+            eps = 1e-12
+        )
+        val cond = qrRes.conditionNumber
+        val sol = qrRes.solution ?: return VioScaleInitResult(
             metricScale = Double.NaN,
             gravityWorld = knownGravityWorld ?: Vec3.ZERO,
             gravityNorm = knownGravityWorld?.norm() ?: 0.0,

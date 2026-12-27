@@ -96,9 +96,24 @@ class VisualInertialTest {
         val res = VisualInertial.calibrateCameraImuRotation(pairs)
         assertNotNull(res)
         res!!
+        assertFalse("3-axis excitation must not be flagged degenerate", res.isDegenerate)
+        assertTrue("3-axis excitation ratio should be > 0.1 (got ${res.axisExcitationRatio})", res.axisExcitationRatio > 0.1)
         val errDeg = (res.rCamFromBody.inverse() * trueRcb).log().norm() * 180.0 / PI
         assertTrue("Hand-eye R_CB error should be < 1e-3 deg (got $errDeg)", errDeg < 1e-3)
         assertTrue("RMS axis residual should be near zero", res.rmsAxisErrorDeg < 1e-3)
+
+        // Single-axis (pure Z-yaw) motion leaves rotation about Z unobservable -> must flag isDegenerate
+        val singleAxisPairs = listOf(0.25, -0.40, 0.55).map { yaw ->
+            val rb = SO3.exp(Vec3(0.0, 0.0, yaw))
+            val rc = trueRcb * rb * trueRcb.inverse()
+            rc to rb
+        }
+        val degRes = VisualInertial.calibrateCameraImuRotation(singleAxisPairs)
+        assertNotNull(degRes)
+        assertTrue(
+            "Single-axis rotation must flag Hand-Eye degeneracy (ratio=${degRes!!.axisExcitationRatio})",
+            degRes.isDegenerate && degRes.axisExcitationRatio < 1e-2
+        )
     }
 
     @Test

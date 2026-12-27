@@ -140,4 +140,37 @@ class EpipolarGeometryTest {
             assertNotNull("Epipolar line through image interior should clip to 2 boundary endpoints", clipped)
         }
     }
+
+    @Test
+    fun eightPointFlagsPureRotationDegeneracyAndEssentialRejectsRankDeficientMatrices() {
+        val scene = EpipolarGeometry.generateMultiDepthScene()
+        // Pure rotation (zero translation) -> F is undefined, 8-point matrix loses rank
+        val pureRotPose = SE3(SO3.exp(Vec3(0.06, -0.20, 0.04)), Vec3.ZERO)
+        val pairs = scene.mapNotNull { pw ->
+            val u1 = testK.projectIdeal(pw) ?: return@mapNotNull null
+            val u2 = testK.projectWorld(pw, pureRotPose) ?: return@mapNotNull null
+            u1 to u2
+        }
+        val fRes = EpipolarGeometry.solveFundamental8Point(pairs.map { it.first }, pairs.map { it.second }, normalize = true)
+        assertNotNull(fRes)
+        assertTrue(
+            "Pure rotation must flag 8-point degeneracy (cond=${fRes!!.conditionNumber})",
+            fRes.isDegenerate
+        )
+
+        // Zero and rank-1 matrices must be rejected by decomposeEssentialAndCheirality
+        assertTrue(
+            "Zero matrix must be rejected as Essential",
+            EpipolarGeometry.decomposeEssentialAndCheirality(Mat3.ZERO, pairs, testK) == null
+        )
+        val rank1 = Mat3(
+            1.0, 2.0, 3.0,
+            2.0, 4.0, 6.0,
+            3.0, 6.0, 9.0
+        )
+        assertTrue(
+            "Rank-1 matrix must be rejected as Essential",
+            EpipolarGeometry.decomposeEssentialAndCheirality(rank1, pairs, testK) == null
+        )
+    }
 }
