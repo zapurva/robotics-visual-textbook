@@ -2,9 +2,8 @@ package com.robotics.textbook.ui.chapters
 
 import android.Manifest
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
-import android.hardware.SensorManager
+import android.os.SystemClock
 import android.view.TextureView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -62,7 +61,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.robotics.textbook.camera.Camera2Controller
-import com.robotics.textbook.camera.CameraTelemetry
 import com.robotics.textbook.gl.GlSceneRenderer
 import com.robotics.textbook.gl.ScenePointCloud
 import com.robotics.textbook.gl.SceneState
@@ -87,13 +85,16 @@ import com.robotics.textbook.sensors.ImuSensorChannel
 import com.robotics.textbook.sensors.ImuSensorHub
 import com.robotics.textbook.ui.components.ChapterLabShell
 import com.robotics.textbook.ui.components.LatexFormulaCard
+import com.robotics.textbook.ui.components.ViewportOverlayContainer
 import com.robotics.textbook.ui.theme.LabColors
 import com.robotics.textbook.ui.theme.LabIcons
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.max
@@ -164,7 +165,6 @@ fun Chapter10Screen(onBack: () -> Unit) {
     var biasShiftMps2 by remember { mutableFloatStateOf(0.10f) }
 
     val cameraController = remember { Camera2Controller(context) }
-    val camTelemetry by cameraController.telemetry.collectAsState()
     var hasCameraPerm by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
@@ -231,7 +231,6 @@ fun Chapter10Screen(onBack: () -> Unit) {
             Chapter10Tab.LIVE_VIO -> LiveCameraImuVioLab(
                 renderer = liveRenderer,
                 controller = cameraController,
-                telemetry = camTelemetry,
                 hasPermission = hasCameraPerm,
                 onRequestPermission = { permissionLauncher.launch(Manifest.permission.CAMERA) }
             )
@@ -356,11 +355,10 @@ private fun VioAndPnPSandbox(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Sub-mode Toggle
+        // Sub-mode Toggle (pinned)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -386,14 +384,8 @@ private fun VioAndPnPSandbox(
             }
         }
 
-        // OpenGL 3D Viewport
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(270.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .border(1.dp, LabColors.Border, RoundedCornerShape(16.dp))
-        ) {
+        // OpenGL 3D Viewport pinned outside verticalScroll to prevent SurfaceView clipping & gesture conflicts
+        ViewportOverlayContainer(height = 250.dp) {
             Viewport3D(renderer = renderer, sceneState = glScene, modifier = Modifier.fillMaxSize())
             Row(
                 modifier = Modifier
@@ -414,6 +406,13 @@ private fun VioAndPnPSandbox(
                 }
             }
         }
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
 
         if (mode == Sandbox10Mode.PNP_SE3) {
             LatexFormulaCard(
@@ -533,6 +532,7 @@ private fun VioAndPnPSandbox(
             }
         }
         Spacer(modifier = Modifier.height(14.dp))
+        }
     }
 }
 
@@ -626,77 +626,165 @@ private fun PnpSparkline(history: List<Double>) {
 // TAB 3: LIVE CAMERA2 + 200 HZ IMU VISUAL-INERTIAL METRIC SCALE LAB
 // =================================================================================================
 
+private data class TimedImuSample(
+    val tsNs: Long,
+    val omega: Vec3,
+    val accel: Vec3
+)
+
+private fun preintegrateWindow(
+    samples: List<TimedImuSample>,
+    tStartNs: Long,
+    tEndNs: Long
+): ImuPreintegration {
+    val pre = ImuPreintegrator()
+    if (samples.size < 2 || tEndNs <= tStartNs) return pre.snapshot()
+    var prevTs = samples.first().tsNs
+    for (i in 1 until samples.size) {
+        val cur = samples[i]
+        val curTs = cur.tsNs
+        if (curTs > tStartNs && prevTs < tEndNs) {
+            val segStart = maxOf(prevTs, tStartNs)
+            val segEnd = minOf(curTs, tEndNs)
+            val dt = (segEnd - segStart) * 1e-9
+            if (dt in 1e-5..0.1) {
+                pre.integrate(cur.omega, cur.accel, dt)
+            }
+        }
+        prevTs = curTs
+        if (prevTs >= tEndNs) break
+    }
+    return pre.snapshot()
+}
+
+private fun averageAccelInWindow(
+    samples: List<TimedImuSample>,
+    tStartNs: Long,
+    tEndNs: Long
+): Vec3? {
+    var sum = Vec3.ZERO
+    var count = 0
+    for (s in samples) {
+        if (s.tsNs in tStartNs..tEndNs) {
+            sum = sum + s.accel
+            count++
+        }
+    }
+    return if (count > 0) sum * (1.0 / count) else null
+}
+
+@Composable
+private fun LiveImuTelemetryStrip(
+    imuHub: ImuSensorHub,
+    timestampSyncedToImu: Boolean
+) {
+    val imuSnap by imuHub.snapshot.collectAsState()
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(LabColors.Surface, RoundedCornerShape(12.dp))
+            .border(1.dp, LabColors.Border, RoundedCornerShape(12.dp))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        StatCell10("IMU Rate", "${"%.0f".format(imuSnap.gyroHz)} Hz", LabColors.Gyro)
+        StatCell10("‖f‖", "${"%.2f".format(imuSnap.accel.norm())} m/s²", LabColors.Accel)
+        StatCell10("‖ω‖", "${"%.2f".format(imuSnap.gyro.norm())} r/s", LabColors.Accent)
+        StatCell10(
+            label = "Clock Sync",
+            value = if (timestampSyncedToImu) "BOOTTIME ✓" else "UNSYNCED",
+            color = if (timestampSyncedToImu) LabColors.Success else LabColors.Accel
+        )
+    }
+}
+
 @Composable
 private fun LiveCameraImuVioLab(
     renderer: GlSceneRenderer,
     controller: Camera2Controller,
-    telemetry: CameraTelemetry,
     hasPermission: Boolean,
     onRequestPermission: () -> Unit
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
-    val profile = controller.profile
+
+    LaunchedEffect(controller) {
+        controller.ensureProfileLoaded()
+    }
+    val profile by controller.profileState.collectAsState()
+    val isStreaming by remember(controller) {
+        controller.telemetry.map { it.streaming }.distinctUntilChanged()
+    }.collectAsState(initial = false)
 
     val capW = 300
     val capH = 400
     val factoryK = remember(profile) { profile.intrinsicsForDisplay(capW, capH) }
+    val rCb = remember(profile) { profile.displayCameraFromImuRotation() }
 
     var textureViewRef by remember { mutableStateOf<TextureView?>(null) }
     var surfaceTexRef by remember { mutableStateOf<SurfaceTexture?>(null) }
 
-    // Synchronized high-rate Forster preintegrator state fed from ImuSensorHub background thread
+    // Bounded 200 Hz IMU ring buffer (~8 seconds at 200 Hz) for exact [t_kf0, t_kf1], [t_kf1, t_kf2] slicing
     val imuLock = remember { Any() }
-    val capturePhase = remember { AtomicInteger(0) } // 0 = idle, 1 = interval 0->1, 2 = interval 1->2
-    val pre01Holder = remember { ImuPreintegrator() }
-    val pre12Holder = remember { ImuPreintegrator() }
+    val imuRing = remember { ArrayDeque<TimedImuSample>(1600) }
     val latestAccelRef = remember { arrayOf(Vec3(0.0, 0.0, 9.81)) }
-    val latestGyroRef = remember { arrayOf(Vec3.ZERO) }
-    val lastGyroNsRef = remember { LongArray(1) }
+    val hasAccelSampleRef = remember { BooleanArray(1) }
 
     val imuHub = remember {
         ImuSensorHub(
             context = context,
-            samplingDelay = SensorManager.SENSOR_DELAY_GAME,
+            samplingDelay = 5_000, // 5,000 us = 200 Hz
             enabledChannels = setOf(ImuSensorChannel.ACCEL, ImuSensorChannel.GYRO),
             onAccelSample = { _, acc ->
-                synchronized(imuLock) { latestAccelRef[0] = acc }
+                synchronized(imuLock) {
+                    latestAccelRef[0] = acc
+                    hasAccelSampleRef[0] = true
+                }
             },
             onGyroSample = { tsNs, omega ->
                 synchronized(imuLock) {
-                    val prev = lastGyroNsRef[0]
-                    lastGyroNsRef[0] = tsNs
-                    latestGyroRef[0] = omega
-                    if (prev > 0L) {
-                        val dt = (tsNs - prev) * 1e-9
-                        when (capturePhase.get()) {
-                            1 -> pre01Holder.integrate(omega, latestAccelRef[0], dt)
-                            2 -> pre12Holder.integrate(omega, latestAccelRef[0], dt)
-                        }
+                    if (hasAccelSampleRef[0]) {
+                        if (imuRing.size >= 1600) imuRing.removeFirst()
+                        imuRing.addLast(TimedImuSample(tsNs, omega, latestAccelRef[0]))
                     }
                 }
             }
         )
     }
-    val imuSnap by imuHub.snapshot.collectAsState()
+
+    val hasReceivedAccel by remember(imuHub) {
+        imuHub.snapshot.map { it.hasReceivedAccel }.distinctUntilChanged()
+    }.collectAsState(initial = false)
+    val hasRequiredImu = imuHub.hasGyro && imuHub.hasAccel
 
     var isCapturing by remember { mutableStateOf(false) }
+    var activeCaptureJob by remember { mutableStateOf<Job?>(null) }
     var captureProgress by remember { mutableFloatStateOf(0f) }
     var statusText by remember { mutableStateOf("Hold steady aimed at a textured 3D desk/room, tap Start, then sidestep 25–40 cm sideways over 1.6 s.") }
     var liveResult by remember { mutableStateOf<LiveVioCaptureResult?>(null) }
 
     val shouldStreamCamera = hasPermission && liveResult == null
     DisposableEffect(lifecycleOwner, shouldStreamCamera) {
-        imuHub.start()
+        if (shouldStreamCamera) {
+            imuHub.start()
+        } else {
+            imuHub.stop()
+            controller.stop()
+        }
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_RESUME -> {
-                    imuHub.start()
-                    val st = surfaceTexRef
-                    if (shouldStreamCamera && st != null) controller.start(st)
+                    if (shouldStreamCamera) {
+                        imuHub.start()
+                        val st = surfaceTexRef
+                        if (st != null) controller.start(st, enableYuvFrames = true)
+                    }
                 }
                 Lifecycle.Event.ON_PAUSE -> {
+                    activeCaptureJob?.cancel()
+                    activeCaptureJob = null
+                    isCapturing = false
                     imuHub.stop()
                     controller.stop()
                 }
@@ -704,9 +792,11 @@ private fun LiveCameraImuVioLab(
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        if (!shouldStreamCamera) controller.stop()
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
+            activeCaptureJob?.cancel()
+            activeCaptureJob = null
+            isCapturing = false
             imuHub.stop()
             controller.stop()
         }
@@ -743,14 +833,13 @@ private fun LiveCameraImuVioLab(
         )
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        if (!hasPermission) {
+    if (!hasPermission) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -773,25 +862,34 @@ private fun LiveCameraImuVioLab(
                     Text("Enable Camera2", fontWeight = FontWeight.Bold)
                 }
             }
-            return@Column
         }
+        return
+    }
 
-        // Live Synchronized IMU + Camera Telemetry Strip
-        Row(
+    if (liveResult == null) {
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .background(LabColors.Surface, RoundedCornerShape(12.dp))
-                .border(1.dp, LabColors.Border, RoundedCornerShape(12.dp))
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            StatCell10("IMU Rate", "${"%.0f".format(imuSnap.gyroHz)} Hz", LabColors.Gyro)
-            StatCell10("‖f‖", "${"%.2f".format(imuSnap.accel.norm())} m/s²", LabColors.Accel)
-            StatCell10("‖ω‖", "${"%.2f".format(imuSnap.gyro.norm())} r/s", LabColors.Accent)
-            StatCell10("Clock Sync", if (profile.timestampSyncedToImu) "BOOTTIME ✓" else "MONO", LabColors.Success)
-        }
+            // Isolated leaf telemetry strip (20 Hz IMU recompositions stay inside this row only)
+            LiveImuTelemetryStrip(imuHub = imuHub, timestampSyncedToImu = profile.timestampSyncedToImu)
 
-        if (liveResult == null) {
+            if (!hasRequiredImu) {
+                Text(
+                    text = "Hardware Gyroscope + Accelerometer required for Forster IMU preintegration (missing on this device).",
+                    color = LabColors.Danger,
+                    fontSize = 11.5.sp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(LabColors.Surface, RoundedCornerShape(10.dp))
+                        .border(1.dp, LabColors.Danger.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                        .padding(10.dp)
+                )
+            }
+
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -808,9 +906,12 @@ private fun LiveCameraImuVioLab(
                             surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                                 override fun onSurfaceTextureAvailable(surface: SurfaceTexture, w: Int, h: Int) {
                                     surfaceTexRef = surface
-                                    controller.start(surface)
+                                    setTransform(controller.profile.centerCropTransformMatrix(w, h))
+                                    controller.start(surface, enableYuvFrames = true)
                                 }
-                                override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, w: Int, h: Int) = Unit
+                                override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, w: Int, h: Int) {
+                                    setTransform(controller.profile.centerCropTransformMatrix(w, h))
+                                }
                                 override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
                                     surfaceTexRef = null
                                     controller.stop()
@@ -847,104 +948,138 @@ private fun LiveCameraImuVioLab(
                     val tv = textureViewRef ?: return@Button
                     isCapturing = true
                     captureProgress = 0f
-                    scope.launch {
-                        // Phase 0: Sample resting gravity over 300ms while user holds steady
-                        statusText = "Hold steady… measuring resting gravity g_W (0.3s)"
-                        var gSum = Vec3.ZERO
-                        var gSamples = 0
-                        repeat(6) {
-                            delay(50)
-                            synchronized(imuLock) { gSum = gSum + latestAccelRef[0]; gSamples++ }
-                            captureProgress = (it + 1) * 0.025f
-                        }
-                        val restAccelB0 = (gSum * (1.0 / gSamples.coerceAtLeast(1)))
-                        val gWorldInB0 = -restAccelB0 // Since f_rest = -g_B0
+                    activeCaptureJob?.cancel()
+                    activeCaptureJob = scope.launch {
+                        try {
+                            suspend fun captureKeyframe(): Triple<GrayImage, Long, Long>? {
+                                val hw = controller.captureTimestampedGrayFrame(capW, capH, timeoutMs = 1000L)
+                                if (hw != null) {
+                                    return Triple(hw.gray, hw.sensorTimestampNs, hw.systemElapsedNs)
+                                }
+                                // Fallback only if YUV ImageReader timed out on a legacy HAL
+                                val sysNs = SystemClock.elapsedRealtimeNanos()
+                                val bmp = tv.getBitmap(capW, capH) ?: return null
+                                val gray = withContext(Dispatchers.Default) {
+                                    val px = IntArray(capW * capH)
+                                    bmp.getPixels(px, 0, capW, 0, 0, capW, capH)
+                                    GrayImage.fromArgbPixels(px, capW, capH)
+                                }
+                                bmp.recycle()
+                                return Triple(gray, sysNs, sysNs)
+                            }
 
-                        // Lock Keyframe 0 & start Forster Preintegrator 0 -> 1
-                        val bmp0 = tv.getBitmap(capW, capH)
-                        if (bmp0 == null) {
+                            // Phase 0: Hold steady for 300ms so IMU ring records resting gravity
+                            statusText = "Hold steady… measuring resting gravity g_W (0.3s)"
+                            repeat(6) {
+                                delay(50)
+                                captureProgress = (it + 1) * 0.025f
+                            }
+
+                            // Lock Keyframe 0 with hardware SENSOR_TIMESTAMP
+                            val kf0 = captureKeyframe()
+                            if (kf0 == null) {
+                                statusText = "Could not capture Keyframe 0 — retry."
+                                return@launch
+                            }
+
+                            statusText = "SIDESTEP NOW! Smoothly move 25–40 cm sideways →"
+                            repeat(16) { step ->
+                                delay(50)
+                                captureProgress = 0.15f + (step + 1) / 16f * 0.42f
+                            }
+
+                            // Lock Keyframe 1 (midway)
+                            val kf1 = captureKeyframe()
+                            if (kf1 == null) {
+                                statusText = "Keyframe 1 capture interrupted — retry."
+                                return@launch
+                            }
+
+                            statusText = "Keep sidestepping smoothly to end position →"
+                            repeat(16) { step ->
+                                delay(50)
+                                captureProgress = 0.57f + (step + 1) / 16f * 0.43f
+                            }
+
+                            // Lock Keyframe 2 (end)
+                            val kf2 = captureKeyframe()
+                            if (kf2 == null) {
+                                statusText = "Keyframe 2 capture interrupted — retry."
+                                return@launch
+                            }
+
+                            // Allow final IMU events up to t_kf2 to drain into the ring buffer
+                            delay(35)
+                            val imuSamples = synchronized(imuLock) { imuRing.toList() }
+
+                            val (t0ImuNs, t1ImuNs, t2ImuNs) = if (profile.timestampSyncedToImu) {
+                                Triple(kf0.second, kf1.second, kf2.second)
+                            } else {
+                                // Calibrate clock offset between UNKNOWN camera clock and CLOCK_BOOTTIME IMU clock
+                                val avgOffsetNs = ((kf0.third - kf0.second) + (kf1.third - kf1.second) + (kf2.third - kf2.second)) / 3L
+                                Triple(kf0.second + avgOffsetNs, kf1.second + avgOffsetNs, kf2.second + avgOffsetNs)
+                            }
+
+                            val restAccelB0 = averageAccelInWindow(imuSamples, t0ImuNs - 320_000_000L, t0ImuNs)
+                                ?: synchronized(imuLock) { latestAccelRef[0] }
+                            val gWorldInB0 = -restAccelB0 // Since f_rest = -g_B0
+
+                            statusText = "Fusing 3 Keyframes (8-Pt RANSAC + SE(3) PnP + Forster VIO)..."
+                            val res = withContext(Dispatchers.Default) {
+                                val pre01 = preintegrateWindow(imuSamples, t0ImuNs, t1ImuNs)
+                                val pre12 = preintegrateWindow(imuSamples, t1ImuNs, t2ImuNs)
+                                runLiveVioFusion(
+                                    g0 = kf0.first,
+                                    g1 = kf1.first,
+                                    g2 = kf2.first,
+                                    k = factoryK,
+                                    rCb = rCb,
+                                    pre01 = pre01,
+                                    pre12 = pre12,
+                                    gravityInB0 = gWorldInB0
+                                )
+                            }
+                            if (res != null) {
+                                liveResult = res
+                                imuHub.stop()
+                                controller.stop()
+                            } else {
+                                statusText = "Not enough visual feature tracks across the 3 frames. Aim at a rich textured desk/room and sidestep slightly slower (20–35 cm)."
+                            }
+                        } finally {
                             isCapturing = false
-                            statusText = "Could not capture Keyframe 0 — retry."
-                            return@launch
+                            activeCaptureJob = null
                         }
-                        synchronized(imuLock) {
-                            pre01Holder.reset()
-                            pre12Holder.reset()
-                            lastGyroNsRef[0] = 0L
-                            capturePhase.set(1)
-                        }
-                        statusText = "SIDESTEP NOW! Smoothly move 25–40 cm sideways →"
-                        repeat(16) { step ->
-                            delay(50)
-                            captureProgress = 0.15f + (step + 1) / 16f * 0.42f
-                        }
-
-                        // Lock Keyframe 1 (midway) & start Forster Preintegrator 1 -> 2
-                        val pre01Snap = synchronized(imuLock) {
-                            capturePhase.set(2)
-                            pre01Holder.snapshot()
-                        }
-                        val bmp1 = tv.getBitmap(capW, capH)
-                        statusText = "Keep sidestepping smoothly to end position →"
-                        repeat(16) { step ->
-                            delay(50)
-                            captureProgress = 0.57f + (step + 1) / 16f * 0.43f
-                        }
-
-                        // Lock Keyframe 2 (end) & stop preintegration
-                        val pre12Snap = synchronized(imuLock) {
-                            capturePhase.set(0)
-                            pre12Holder.snapshot()
-                        }
-                        val bmp2 = tv.getBitmap(capW, capH)
-                        if (bmp1 == null || bmp2 == null) {
-                            isCapturing = false
-                            statusText = "Frame capture interrupted — retry."
-                            return@launch
-                        }
-
-                        statusText = "Fusing 3 Keyframes (8-Pt RANSAC + SE(3) PnP + Forster VIO)..."
-                        val res = withContext(Dispatchers.Default) {
-                            runLiveVioFusion(
-                                bmp0 = bmp0,
-                                bmp1 = bmp1,
-                                bmp2 = bmp2,
-                                k = factoryK,
-                                pre01 = pre01Snap,
-                                pre12 = pre12Snap,
-                                gravityInB0 = gWorldInB0
-                            )
-                        }
-                        if (res != null) {
-                            liveResult = res
-                            controller.stop()
-                        } else {
-                            statusText = "Not enough visual feature tracks across the 3 frames. Aim at a rich textured desk/room and sidestep slightly slower (20–35 cm)."
-                        }
-                        isCapturing = false
                     }
                 },
-                enabled = telemetry.streaming && !isCapturing,
+                enabled = hasRequiredImu && hasReceivedAccel && isStreaming && !isCapturing,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = LabColors.Accent, contentColor = LabColors.Background)
             ) {
                 Text(
-                    if (isCapturing) "Recording Camera2 + Forster IMU..." else "Start 1.6s Live VIO Sidestep Capture",
+                    text = when {
+                        !hasRequiredImu -> "Gyroscope + Accelerometer Required"
+                        !hasReceivedAccel -> "Waiting for IMU Samples..."
+                        isCapturing -> "Recording Camera2 + 200 Hz IMU..."
+                        else -> "Start 1.6s Live VIO Sidestep Capture"
+                    },
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold
                 )
             }
-        } else {
-            val lr = liveResult!!
-            // OpenGL 3D Metric VIO Reconstruction!
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(290.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .border(1.dp, LabColors.Success.copy(alpha = 0.65f), RoundedCornerShape(16.dp))
-            ) {
+            Spacer(modifier = Modifier.height(14.dp))
+        }
+    } else {
+        val lr = liveResult!!
+        // Pin Viewport3D outside verticalScroll so SurfaceView never clips & stays idle (RENDERMODE_WHEN_DIRTY)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            ViewportOverlayContainer(height = 290.dp) {
                 Viewport3D(renderer = renderer, sceneState = liveGlScene, modifier = Modifier.fillMaxSize())
                 Row(
                     modifier = Modifier
@@ -959,61 +1094,68 @@ private fun LiveCameraImuVioLab(
                 }
             }
 
-            // Full VIO Fusion Diagnostics Card
             Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .background(LabColors.Surface, RoundedCornerShape(14.dp))
-                    .border(1.dp, LabColors.Border, RoundedCornerShape(14.dp))
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("Live Visual-Inertial Metric Scale Result", color = LabColors.Accent, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                // Full VIO Fusion Diagnostics Card
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(LabColors.Surface, RoundedCornerShape(14.dp))
+                        .border(1.dp, LabColors.Border, RoundedCornerShape(14.dp))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("Live Visual-Inertial Metric Scale Result", color = LabColors.Accent, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
 
-                val sr = lr.scaleResult
-                val obs = sr != null && sr.metricScale.isFinite() && sr.metricScale > 0.02
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    StatCell10("Est Sidestep", if (obs) "${"%.1f".format(lr.baselineMeters * 100.0)} cm" else "Low Accel", if (obs) LabColors.Success else LabColors.Danger)
-                    StatCell10("Scene Depth", if (obs) "${"%.2f".format(lr.medianDepthMeters)} m" else "—", LabColors.Accent)
-                    StatCell10("IMU Samples", "${lr.pre01.sampleCount + lr.pre12.sampleCount}", LabColors.Gyro)
-                }
+                    val sr = lr.scaleResult
+                    val obs = sr != null && sr.metricScale.isFinite() && sr.metricScale > 0.02
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        StatCell10("Est Sidestep", if (obs) "${"%.1f".format(lr.baselineMeters * 100.0)} cm" else "Low Accel", if (obs) LabColors.Success else LabColors.Danger)
+                        StatCell10("Scene Depth", if (obs) "${"%.2f".format(lr.medianDepthMeters)} m" else "—", LabColors.Accent)
+                        StatCell10("IMU Samples", "${lr.pre01.sampleCount + lr.pre12.sampleCount}", LabColors.Gyro)
+                    }
 
-                // Hand-Eye Camera vs IMU rotation agreement
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    StatCell10("Visual Δθ", "${"%.1f".format(lr.visRotDeg)}°", LabColors.Accent)
-                    StatCell10("IMU Δθ", "${"%.1f".format(lr.imuRotDeg)}°", LabColors.Accel)
-                    StatCell10("R_CB Err", "${"%.1f".format(lr.handEyeConsistencyDeg)}°", LabColors.Success)
-                }
+                    // Hand-Eye Camera vs IMU rotation agreement
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        StatCell10("Visual Δθ", "${"%.1f".format(lr.visRotDeg)}°", LabColors.Accent)
+                        StatCell10("IMU Δθ", "${"%.1f".format(lr.imuRotDeg)}°", LabColors.Accel)
+                        StatCell10("R_CB Err", "${"%.1f".format(lr.handEyeConsistencyDeg)}°", LabColors.Success)
+                    }
 
-                Text(
-                    text = "KF0↔KF2: ${lr.inliers02} RANSAC inliers • KF1 SE(3) PnP: " +
-                        if (lr.usedPnPForKf1) "${lr.sharedPnPCount} 3-view pts (RMS ${"%.2f".format(lr.pnpRmsPx)} px)" else "IMU-assisted midpoint",
-                    color = LabColors.TextSecondary,
-                    fontSize = 10.5.sp,
-                    fontFamily = FontFamily.Monospace
-                )
-                if (sr != null) {
                     Text(
-                        text = "Forster Δp₀₁=${"%.2f".format(lr.pre01.deltaP.norm())}m  Δp₁₂=${"%.2f".format(lr.pre12.deltaP.norm())}m  •  κ(A)=${"%.1f".format(sr.conditionNumber)}",
+                        text = "KF0↔KF2: ${lr.inliers02} RANSAC inliers • KF1 SE(3) PnP: " +
+                            if (lr.usedPnPForKf1) "${lr.sharedPnPCount} 3-view pts (RMS ${"%.2f".format(lr.pnpRmsPx)} px)" else "IMU-assisted midpoint",
                         color = LabColors.TextSecondary,
                         fontSize = 10.5.sp,
                         fontFamily = FontFamily.Monospace
                     )
-                }
+                    if (sr != null) {
+                        Text(
+                            text = "Forster Δp₀₁=${"%.2f".format(lr.pre01.deltaP.norm())}m  Δp₁₂=${"%.2f".format(lr.pre12.deltaP.norm())}m  •  κ(A)=${"%.1f".format(sr.conditionNumber)}",
+                            color = LabColors.TextSecondary,
+                            fontSize = 10.5.sp,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
 
-                OutlinedButton(
-                    onClick = {
-                        liveResult = null
-                        statusText = "Hold steady aimed at a textured 3D desk/room, tap Start, then sidestep 25–40 cm sideways over 1.6 s."
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Text("Run Another Live VIO Sidestep", fontSize = 12.sp, color = LabColors.Accent)
+                    OutlinedButton(
+                        onClick = {
+                            liveResult = null
+                            statusText = "Hold steady aimed at a textured 3D desk/room, tap Start, then sidestep 25–40 cm sideways over 1.6 s."
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text("Run Another Live VIO Sidestep", fontSize = 12.sp, color = LabColors.Accent)
+                    }
                 }
+                Spacer(modifier = Modifier.height(14.dp))
             }
         }
-        Spacer(modifier = Modifier.height(14.dp))
     }
 }
 
@@ -1021,30 +1163,19 @@ private fun LiveCameraImuVioLab(
  * Full 3-Keyframe Live Visual-Inertial Pipeline:
  *  1. Shi-Tomasi + ZNCC + 8-Point Sampson RANSAC + Cheirality on widest baseline KF0 <-> KF2
  *  2. Huber SE(3) PnP localization of midpoint KF1 against KF0-KF2 triangulated landmarks
- *  3. Camera-IMU extrinsic rotation consistency check via Android portrait R_CB = diag(1, -1, -1)
- *  4. Forster Preintegration + Linear VIO metric scale recovery -> metric baseline & 3D cloud!
+ *  3. Camera-IMU extrinsic rotation consistency check via profile-derived R_CB
+ *  4. Forster Preintegration (sliced strictly over [t_kf0, t_kf1] and [t_kf1, t_kf2]) + Linear VIO scale recovery
  */
 private fun runLiveVioFusion(
-    bmp0: Bitmap,
-    bmp1: Bitmap,
-    bmp2: Bitmap,
+    g0: GrayImage,
+    g1: GrayImage,
+    g2: GrayImage,
     k: CameraIntrinsics,
+    rCb: SO3,
     pre01: ImuPreintegration,
     pre12: ImuPreintegration,
     gravityInB0: Vec3
 ): LiveVioCaptureResult? {
-    val w = bmp0.width
-    val h = bmp0.height
-    fun toGray(b: Bitmap): GrayImage {
-        val px = IntArray(w * h)
-        b.getPixels(px, 0, w, 0, 0, w, h)
-        return GrayImage.fromArgbPixels(px, w, h)
-    }
-
-    val g0 = toGray(bmp0)
-    val g1 = toGray(bmp1)
-    val g2 = toGray(bmp2)
-
     val f0 = ImageFeatures.detectShiTomasiCorners(g0, maxCorners = 240, minDistance = 9)
     val f1 = ImageFeatures.detectShiTomasiCorners(g1, maxCorners = 240, minDistance = 9)
     val f2 = ImageFeatures.detectShiTomasiCorners(g2, maxCorners = 240, minDistance = 9)
@@ -1073,7 +1204,6 @@ private fun runLiveVioFusion(
         }
     }
 
-    val rCb = VisualInertial.ANDROID_PORTRAIT_R_CAM_FROM_BODY
     val rB0B1 = pre01.deltaR
     val rB0B2 = (pre01.deltaR * pre12.deltaR).reorthogonalize()
 

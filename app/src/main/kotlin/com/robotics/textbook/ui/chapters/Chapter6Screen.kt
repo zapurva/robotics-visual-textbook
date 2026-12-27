@@ -38,6 +38,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -80,6 +81,7 @@ import com.robotics.textbook.math.Vec2
 import com.robotics.textbook.math.Vec3
 import com.robotics.textbook.ui.components.ChapterLabShell
 import com.robotics.textbook.ui.components.LatexFormulaCard
+import com.robotics.textbook.ui.components.ViewportOverlayContainer
 import com.robotics.textbook.ui.theme.LabColors
 import com.robotics.textbook.ui.theme.LabIcons
 import kotlin.math.PI
@@ -113,7 +115,6 @@ fun Chapter6Screen(onBack: () -> Unit) {
 
     // --- Tab 3: Live Camera2 State ---
     val cameraController = remember { Camera2Controller(context) }
-    val camTelemetry by cameraController.telemetry.collectAsState()
     var hasCameraPerm by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
@@ -131,11 +132,7 @@ fun Chapter6Screen(onBack: () -> Unit) {
     val subtitle = when (activeTab) {
         Chapter6Tab.READ -> "Track 2 • Standalone Projective Geometry Textbook"
         Chapter6Tab.PINHOLE_SANDBOX -> "Virtual Full-Frame 36×24mm • f = ${"%.0f".format(focalMm)}mm"
-        Chapter6Tab.LIVE_CAMERA2 -> if (camTelemetry.streaming) {
-            "LIVE Cam ${cameraController.profile.cameraId} (${cameraController.profile.hardwareLevel}) • ${"%.0f".format(camTelemetry.fps)} fps"
-        } else {
-            "Camera2 ${cameraController.profile.hardwareLevel} • ${"%.1f".format(cameraController.profile.focalLengthMm)}mm lens"
-        }
+        Chapter6Tab.LIVE_CAMERA2 -> "Camera2 Live Lab • Focus Breathing, OIS & K⁻¹ Bearing Rays"
     }
 
     ChapterLabShell(
@@ -188,7 +185,6 @@ fun Chapter6Screen(onBack: () -> Unit) {
 
             Chapter6Tab.LIVE_CAMERA2 -> LiveCamera2LabView(
                 controller = cameraController,
-                telemetry = camTelemetry,
                 hasPermission = hasCameraPerm,
                 manualFocus = manualFocus,
                 focusDiopters = focusDiopters,
@@ -289,11 +285,10 @@ private fun PinholeSandboxView(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Mode switcher: 2D Distortion Grid | 3D SE(3) Frustum
+        // Mode switcher: 2D Distortion Grid | 3D SE(3) Frustum (pinned)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -324,17 +319,14 @@ private fun PinholeSandboxView(
             }
         }
 
-        // Main Visual Viewport
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(275.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(LabColors.Background)
-                .border(1.dp, LabColors.Border, RoundedCornerShape(16.dp))
-        ) {
+        // Main Visual Viewport pinned outside verticalScroll so OpenGL SurfaceView never clips or conflicts with scroll
+        ViewportOverlayContainer(height = 265.dp) {
             if (mode == SandboxViewMode.DISTORTION_2D) {
-                DistortionGridCanvas(k = k, dist = dist, modifier = Modifier.fillMaxSize())
+                DistortionGridCanvas(
+                    k = k,
+                    dist = dist,
+                    modifier = Modifier.fillMaxSize().background(LabColors.Background)
+                )
             } else {
                 Viewport3D(sceneState = frustumScene, renderer = renderer, modifier = Modifier.fillMaxSize())
                 Text(
@@ -350,72 +342,79 @@ private fun PinholeSandboxView(
             }
         }
 
-        LatexFormulaCard(
-            latex = if (mode == SandboxViewMode.DISTORTION_2D) {
-                """x_d = x_n(1 + k_1 r^2 + k_2 r^4) + 2p_1 x_n y_n, \quad u = f_x x_d + c_x"""
-            } else {
-                """\lambda\tilde{\mathbf{u}} = K\,[R_{CW}\mid\mathbf{t}_{CW}]\,\tilde{\mathbf{P}}_W, \quad \mathrm{HFOV} = 2\arctan\!\left(\frac{W}{2f_x}\right)"""
-            },
-            accentHex = if (mode == SandboxViewMode.DISTORTION_2D) "#FBBF24" else "#38BDF8"
-        )
-
-        // Parameter Sliders Card
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .background(LabColors.Surface, RoundedCornerShape(14.dp))
-                .border(1.dp, LabColors.Border, RoundedCornerShape(14.dp))
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .weight(1f)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                MetricTag("f_x", "${"%.0f".format(k.fx)} px", LabColors.Accent)
-                MetricTag("H-FOV", "${"%.1f".format(k.hfovDeg())}°", LabColors.Gyro)
-                MetricTag("Corner Err", "${"%.1f".format(cornerErrPx)} px", if (cornerErrPx > 15.0) LabColors.Danger else LabColors.Accel)
-            }
-
-            ParamSlider(
-                label = "Focal Length f (35mm equiv)",
-                valueText = "${"%.0f".format(focalMm)} mm",
-                value = focalMm,
-                range = 14f..85f,
-                color = LabColors.Accent,
-                onValueChange = onFocalChange
-            )
-            ParamSlider(
-                label = "Radial Distortion k₁",
-                valueText = "%+.2f (%s)".format(k1, when { k1 < -0.02f -> "Barrel"; k1 > 0.02f -> "Pincushion"; else -> "Ideal" }),
-                value = k1,
-                range = -0.45f..0.45f,
-                color = LabColors.Accel,
-                onValueChange = onK1Change
-            )
-            ParamSlider(
-                label = "Tangential Distortion p₁",
-                valueText = "%+.3f".format(p1),
-                value = p1,
-                range = -0.06f..0.06f,
-                color = LabColors.Mag,
-                onValueChange = onP1Change
-            )
-            ParamSlider(
-                label = "Principal Point Shift Δc_x (OIS)",
-                valueText = "%+.0f px".format(cxShiftFrac * k.width),
-                value = cxShiftFrac,
-                range = -0.15f..0.15f,
-                color = LabColors.Gyro,
-                onValueChange = onCxShiftChange
+            LatexFormulaCard(
+                latex = if (mode == SandboxViewMode.DISTORTION_2D) {
+                    """x_d = x_n(1 + k_1 r^2 + k_2 r^4) + 2p_1 x_n y_n, \quad u = f_x x_d + c_x"""
+                } else {
+                    """\lambda\tilde{\mathbf{u}} = K\,[R_{CW}\mid\mathbf{t}_{CW}]\,\tilde{\mathbf{P}}_W, \quad \mathrm{HFOV} = 2\arctan\!\left(\frac{W}{2f_x}\right)"""
+                },
+                accentHex = if (mode == SandboxViewMode.DISTORTION_2D) "#FBBF24" else "#38BDF8"
             )
 
-            OutlinedButton(
-                onClick = onResetIdeal,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(10.dp)
+            // Parameter Sliders Card
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(LabColors.Surface, RoundedCornerShape(14.dp))
+                    .border(1.dp, LabColors.Border, RoundedCornerShape(14.dp))
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text("Reset to Ideal Pinhole (k₁ = 0, p₁ = 0)", fontSize = 12.sp, color = LabColors.Accent)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    MetricTag("f_x", "${"%.0f".format(k.fx)} px", LabColors.Accent)
+                    MetricTag("H-FOV", "${"%.1f".format(k.hfovDeg())}°", LabColors.Gyro)
+                    MetricTag("Corner Err", "${"%.1f".format(cornerErrPx)} px", if (cornerErrPx > 15.0) LabColors.Danger else LabColors.Accel)
+                }
+
+                ParamSlider(
+                    label = "Focal Length f (35mm equiv)",
+                    valueText = "${"%.0f".format(focalMm)} mm",
+                    value = focalMm,
+                    range = 14f..85f,
+                    color = LabColors.Accent,
+                    onValueChange = onFocalChange
+                )
+                ParamSlider(
+                    label = "Radial Distortion k₁",
+                    valueText = "%+.2f (%s)".format(k1, when { k1 < -0.02f -> "Barrel"; k1 > 0.02f -> "Pincushion"; else -> "Ideal" }),
+                    value = k1,
+                    range = -0.45f..0.45f,
+                    color = LabColors.Accel,
+                    onValueChange = onK1Change
+                )
+                ParamSlider(
+                    label = "Tangential Distortion p₁",
+                    valueText = "%+.3f".format(p1),
+                    value = p1,
+                    range = -0.06f..0.06f,
+                    color = LabColors.Mag,
+                    onValueChange = onP1Change
+                )
+                ParamSlider(
+                    label = "Principal Point Shift Δc_x (OIS)",
+                    valueText = "%+.0f px".format(cxShiftFrac * k.width),
+                    value = cxShiftFrac,
+                    range = -0.15f..0.15f,
+                    color = LabColors.Gyro,
+                    onValueChange = onCxShiftChange
+                )
+
+                OutlinedButton(
+                    onClick = onResetIdeal,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text("Reset to Ideal Pinhole (k₁ = 0, p₁ = 0)", fontSize = 12.sp, color = LabColors.Accent)
+                }
             }
+            Spacer(modifier = Modifier.height(14.dp))
         }
-        Spacer(modifier = Modifier.height(14.dp))
     }
 }
 
@@ -510,7 +509,6 @@ private fun DistortionGridCanvas(
 @Composable
 private fun LiveCamera2LabView(
     controller: Camera2Controller,
-    telemetry: com.robotics.textbook.camera.CameraTelemetry,
     hasPermission: Boolean,
     manualFocus: Boolean,
     focusDiopters: Float,
@@ -521,7 +519,11 @@ private fun LiveCamera2LabView(
     onOisChange: (Boolean) -> Unit
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
-    val profile = controller.profile
+    LaunchedEffect(controller) {
+        controller.ensureProfileLoaded()
+    }
+    val profile by controller.profileState.collectAsState()
+    val telemetry by controller.telemetry.collectAsState()
 
     var previewBoxSize by remember { mutableStateOf(IntSize.Zero) }
     var tapPx by remember { mutableStateOf<Vec2?>(null) }
@@ -549,9 +551,10 @@ private fun LiveCamera2LabView(
     val kView = remember(previewBoxSize, profile) {
         profile.intrinsicsForDisplay(previewBoxSize.width, previewBoxSize.height)
     }
+    val distDisplay = remember(profile) { profile.distortionForDisplay() }
 
     val tappedRay = tapPx?.let { px ->
-        val norm = kView.unprojectToNormalized(px, profile.factoryDistortion)
+        val norm = kView.unprojectToNormalized(px, distDisplay)
         val unitRay = Vec3(norm.x, norm.y, 1.0).normalized()
         val offAxisDeg = acos(unitRay.z.coerceIn(-1.0, 1.0)) * 180.0 / PI
         Triple(norm, unitRay, offAxisDeg)
@@ -612,10 +615,13 @@ private fun LiveCamera2LabView(
                             surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                                 override fun onSurfaceTextureAvailable(surface: SurfaceTexture, w: Int, h: Int) {
                                     surfaceTexRef = surface
+                                    setTransform(controller.profile.centerCropTransformMatrix(w, h))
                                     controller.start(surface)
                                 }
 
-                                override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, w: Int, h: Int) = Unit
+                                override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, w: Int, h: Int) {
+                                    setTransform(controller.profile.centerCropTransformMatrix(w, h))
+                                }
 
                                 override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
                                     surfaceTexRef = null

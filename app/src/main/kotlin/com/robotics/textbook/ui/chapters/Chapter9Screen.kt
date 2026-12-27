@@ -12,6 +12,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -66,7 +67,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.robotics.textbook.camera.Camera2Controller
-import com.robotics.textbook.camera.CameraTelemetry
 import com.robotics.textbook.gl.GlSceneRenderer
 import com.robotics.textbook.gl.ScenePointCloud
 import com.robotics.textbook.gl.SceneState
@@ -88,9 +88,12 @@ import com.robotics.textbook.math.Vec2
 import com.robotics.textbook.math.Vec3
 import com.robotics.textbook.ui.components.ChapterLabShell
 import com.robotics.textbook.ui.components.LatexFormulaCard
+import com.robotics.textbook.ui.components.ViewportOverlayContainer
 import com.robotics.textbook.ui.theme.LabColors
 import com.robotics.textbook.ui.theme.LabIcons
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.PI
@@ -231,7 +234,6 @@ fun Chapter9Screen(onBack: () -> Unit) {
 
     // Live Camera2 state
     val cameraController = remember { Camera2Controller(context) }
-    val camTelemetry by cameraController.telemetry.collectAsState()
     var hasCameraPerm by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
@@ -244,7 +246,7 @@ fun Chapter9Screen(onBack: () -> Unit) {
 
     val subtitle = when (activeTab) {
         Chapter9Tab.READ -> "Track 2 • Essential/Fundamental Matrices & Triangulation"
-        Chapter9Tab.SANDBOX -> "Tap Left View for Epipolar Line • 4-Fold Cheirality & 3D Cloud"
+        Chapter9Tab.SANDBOX -> "Tap or Drag Left View for Epipolar Line • Cheirality & 3D Cloud"
         Chapter9Tab.STEREO_LAB -> "Sidestep 2 Photos • 8-Pt RANSAC Epipolar Lines & 3D SfM"
     }
 
@@ -292,7 +294,6 @@ fun Chapter9Screen(onBack: () -> Unit) {
             Chapter9Tab.STEREO_LAB -> LiveStereoSfmLab(
                 renderer = liveRenderer,
                 controller = cameraController,
-                telemetry = camTelemetry,
                 hasPermission = hasCameraPerm,
                 onRequestPermission = { permissionLauncher.launch(Manifest.permission.CAMERA) }
             )
@@ -423,11 +424,10 @@ private fun EpipolarSandboxView(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Dual Epipolar vs 3D Scene Segmented Toggle
+        // Dual Epipolar vs 3D Scene Segmented Toggle (pinned)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -460,7 +460,7 @@ private fun EpipolarSandboxView(
             val dash = remember { PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 0f) }
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                // LEFT VIEW (Interactive Tap Target)
+                // LEFT VIEW (Interactive Tap & Drag Target)
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -474,6 +474,18 @@ private fun EpipolarSandboxView(
                                     queryLeftNorm = Vec2(
                                         (offset.x / size.width.toDouble()).coerceIn(0.04, 0.96),
                                         (offset.y / size.height.toDouble()).coerceIn(0.04, 0.96)
+                                    )
+                                }
+                            }
+                        }
+                        .pointerInput(Unit) {
+                            detectDragGestures { change, _ ->
+                                change.consume()
+                                if (size.width > 0 && size.height > 0) {
+                                    val pos = change.position
+                                    queryLeftNorm = Vec2(
+                                        (pos.x / size.width.toDouble()).coerceIn(0.04, 0.96),
+                                        (pos.y / size.height.toDouble()).coerceIn(0.04, 0.96)
                                     )
                                 }
                             }
@@ -524,7 +536,7 @@ private fun EpipolarSandboxView(
                         drawCircle(LabColors.Success, radius = 9f, center = qo, style = Stroke(2.5f))
                     }
                     Text(
-                        "View 1 (Tap point u₁)",
+                        "View 1 (Tap/Drag u₁)",
                         color = LabColors.Accent, fontSize = 9.5.sp, fontWeight = FontWeight.Bold,
                         modifier = Modifier.align(Alignment.TopStart).padding(6.dp)
                             .background(LabColors.Background.copy(alpha = 0.78f), RoundedCornerShape(5.dp))
@@ -594,14 +606,8 @@ private fun EpipolarSandboxView(
                 }
             }
         } else {
-            // Orbitable 3D OpenGL Stereo Scene
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(280.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .border(1.dp, LabColors.Border, RoundedCornerShape(16.dp))
-            ) {
+            // Orbitable 3D OpenGL Stereo Scene pinned outside verticalScroll
+            ViewportOverlayContainer(height = 265.dp) {
                 Viewport3D(renderer = renderer, sceneState = sandboxSceneState, modifier = Modifier.fillMaxSize())
                 Row(
                     modifier = Modifier
@@ -614,10 +620,17 @@ private fun EpipolarSandboxView(
                     Text("□ Cam 1", color = LabColors.Accent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     Text("□ Cam 2", color = LabColors.Accel, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     Text("● DLT 3D", color = LabColors.Success, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                    Text("─ t", color = LabColors.Danger, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Text("─ B = −Rᵀt", color = LabColors.Danger, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
 
         LatexFormulaCard(
             latex = """\tilde{\mathbf{u}}_2^\top F \tilde{\mathbf{u}}_1 = 0, \quad E = K^\top F K = [\mathbf{t}]_\times R, \quad \mathbf{l}_2 = F\tilde{\mathbf{u}}_1""",
@@ -690,6 +703,7 @@ private fun EpipolarSandboxView(
             LabeledSlider9("Pixel Match Noise σ", "${"%.2f".format(noiseStdPx)} px", noiseStdPx, 0f..1.5f, LabColors.Gyro, onNoiseChange)
         }
         Spacer(modifier = Modifier.height(14.dp))
+        }
     }
 }
 
@@ -701,13 +715,18 @@ private fun EpipolarSandboxView(
 private fun LiveStereoSfmLab(
     renderer: GlSceneRenderer,
     controller: Camera2Controller,
-    telemetry: CameraTelemetry,
     hasPermission: Boolean,
     onRequestPermission: () -> Unit
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
-    val profile = controller.profile
+    LaunchedEffect(controller) {
+        controller.ensureProfileLoaded()
+    }
+    val profile by controller.profileState.collectAsState()
+    val isStreaming by remember(controller) {
+        controller.telemetry.map { it.streaming }.distinctUntilChanged()
+    }.collectAsState(initial = false)
 
     var textureViewRef by remember { mutableStateOf<TextureView?>(null) }
     var surfaceTexRef by remember { mutableStateOf<SurfaceTexture?>(null) }
@@ -759,14 +778,13 @@ private fun LiveStereoSfmLab(
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        if (!hasPermission) {
+    if (!hasPermission) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -789,10 +807,18 @@ private fun LiveStereoSfmLab(
                     Text("Enable Camera2", fontWeight = FontWeight.Bold)
                 }
             }
-            return@Column
         }
+        return
+    }
 
-        if (stereoResult == null) {
+    if (stereoResult == null) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
             // LIVE CAMERA CAPTURE (STEP 1: LEFT, STEP 2: SIDESTEP RIGHT)
             Box(
                 modifier = Modifier
@@ -810,9 +836,12 @@ private fun LiveStereoSfmLab(
                             surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                                 override fun onSurfaceTextureAvailable(surface: SurfaceTexture, w: Int, h: Int) {
                                     surfaceTexRef = surface
+                                    setTransform(controller.profile.centerCropTransformMatrix(w, h))
                                     controller.start(surface)
                                 }
-                                override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, w: Int, h: Int) = Unit
+                                override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, w: Int, h: Int) {
+                                    setTransform(controller.profile.centerCropTransformMatrix(w, h))
+                                }
                                 override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
                                     surfaceTexRef = null
                                     controller.stop()
@@ -847,21 +876,24 @@ private fun LiveStereoSfmLab(
                         isProcessing = true
                         statusMsg = "Detecting Shi-Tomasi corners in View 1..."
                         scope.launch {
-                            val (gray, feats) = withContext(Dispatchers.Default) {
-                                val px = IntArray(capW * capH)
-                                bmp.getPixels(px, 0, capW, 0, 0, capW, capH)
-                                val g = GrayImage.fromArgbPixels(px, capW, capH)
-                                val f = ImageFeatures.detectShiTomasiCorners(g, maxCorners = 260, minDistance = 9)
-                                g to f
+                            try {
+                                val (gray, feats) = withContext(Dispatchers.Default) {
+                                    val px = IntArray(capW * capH)
+                                    bmp.getPixels(px, 0, capW, 0, 0, capW, capH)
+                                    val g = GrayImage.fromArgbPixels(px, capW, capH)
+                                    val f = ImageFeatures.detectShiTomasiCorners(g, maxCorners = 260, minDistance = 9)
+                                    g to f
+                                }
+                                view1Bmp = bmp
+                                view1Gray = gray
+                                view1Feats = feats
+                                statusMsg = "View 1 captured (${feats.size} corners). Sidestep 15–30 cm sideways, then tap Capture View 2!"
+                            } finally {
+                                isProcessing = false
                             }
-                            view1Bmp = bmp
-                            view1Gray = gray
-                            view1Feats = feats
-                            statusMsg = "View 1 captured (${feats.size} corners). Sidestep 15–30 cm sideways, then tap Capture View 2!"
-                            isProcessing = false
                         }
                     },
-                    enabled = telemetry.streaming && !isProcessing,
+                    enabled = isStreaming && !isProcessing,
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(10.dp),
                     colors = ButtonDefaults.buttonColors(
@@ -882,33 +914,37 @@ private fun LiveStereoSfmLab(
                         isProcessing = true
                         statusMsg = "Matching ZNCC, running 8-Pt RANSAC & DLT Triangulation..."
                         scope.launch {
-                            val outcome = withContext(Dispatchers.Default) {
-                                val px = IntArray(capW * capH)
-                                b2.getPixels(px, 0, capW, 0, 0, capW, capH)
-                                val g2 = GrayImage.fromArgbPixels(px, capW, capH)
-                                val f2 = ImageFeatures.detectShiTomasiCorners(g2, maxCorners = 260, minDistance = 9)
-                                val matches = ImageFeatures.matchFeaturesZncc(g1, f1, g2, f2, maxDispPx = 125.0, minZncc = 0.70)
-                                val ransac = EpipolarGeometry.estimateFundamentalRansac(matches, sampsonThreshPx = 2.5, maxIters = 500)
-                                val decomp = ransac?.let { r ->
-                                    val e = EpipolarGeometry.essentialFromFundamental(r.f, factoryK)
-                                    EpipolarGeometry.decomposeEssentialAndCheirality(e, r.inliers, factoryK)
+                            try {
+                                val outcome = withContext(Dispatchers.Default) {
+                                    val px = IntArray(capW * capH)
+                                    b2.getPixels(px, 0, capW, 0, 0, capW, capH)
+                                    val g2 = GrayImage.fromArgbPixels(px, capW, capH)
+                                    val f2 = ImageFeatures.detectShiTomasiCorners(g2, maxCorners = 260, minDistance = 9)
+                                    val matches = ImageFeatures.matchFeaturesZncc(g1, f1, g2, f2, maxDispPx = 125.0, minZncc = 0.70)
+                                    val ransac = EpipolarGeometry.estimateFundamentalRansac(matches, sampsonThreshPx = 2.5, maxIters = 500)
+                                    val decomp = ransac?.let { r ->
+                                        val e = EpipolarGeometry.essentialFromFundamental(r.f, factoryK)
+                                        EpipolarGeometry.decomposeEssentialAndCheirality(e, r.inliers, factoryK)
+                                    }
+                                    Triple(matches.size, ransac, decomp)
                                 }
-                                Triple(matches.size, ransac, decomp)
+                                val (matchCount, ransac, decomp) = outcome
+                                if (ransac != null && decomp != null && ransac.inliers.size >= 12) {
+                                    stereoResult = LiveStereoResult(b1, b2, ransac, decomp, matchCount)
+                                    tappedLeftNorm = ransac.inliers.firstOrNull()?.first?.let { Vec2(it.x / capW, it.y / capH) }
+                                    resultMode = LiveStereoDisplayMode.EPIPOLAR_LINES
+                                    controller.stop()
+                                    statusMsg = null
+                                } else {
+                                    b2.recycle()
+                                    statusMsg = "Found $matchCount matches (${ransac?.inliers?.size ?: 0} RANSAC inliers). Try a smaller sidestep (15–25 cm) aiming at the same textured objects."
+                                }
+                            } finally {
+                                isProcessing = false
                             }
-                            val (matchCount, ransac, decomp) = outcome
-                            if (ransac != null && decomp != null && ransac.inliers.size >= 12) {
-                                stereoResult = LiveStereoResult(b1, b2, ransac, decomp, matchCount)
-                                tappedLeftNorm = ransac.inliers.firstOrNull()?.first?.let { Vec2(it.x / capW, it.y / capH) }
-                                resultMode = LiveStereoDisplayMode.EPIPOLAR_LINES
-                                controller.stop()
-                                statusMsg = null
-                            } else {
-                                statusMsg = "Found $matchCount matches (${ransac?.inliers?.size ?: 0} RANSAC inliers). Try a smaller sidestep (15–25 cm) aiming at the same textured objects."
-                            }
-                            isProcessing = false
                         }
                     },
-                    enabled = telemetry.streaming && view1Gray != null && !isProcessing,
+                    enabled = isStreaming && view1Gray != null && !isProcessing,
                     modifier = Modifier.weight(1.1f),
                     shape = RoundedCornerShape(10.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = LabColors.Success, contentColor = LabColors.Background)
@@ -929,10 +965,20 @@ private fun LiveStereoSfmLab(
                         .padding(10.dp)
                 )
             }
-        } else {
-            // RECONSTRUCTED TWO-VIEW STEREO EXPLORER
-            val sr = stereoResult!!
+            Spacer(modifier = Modifier.height(14.dp))
+        }
+    } else {
+        // RECONSTRUCTED TWO-VIEW STEREO EXPLORER (Viewport3D pinned outside verticalScroll!)
+        val sr = stereoResult!!
+        val bmp1Img = remember(sr.bmp1) { sr.bmp1.asImageBitmap() }
+        val bmp2Img = remember(sr.bmp2) { sr.bmp2.asImageBitmap() }
 
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -972,7 +1018,7 @@ private fun LiveStereoSfmLab(
                 }
 
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    // Photo 1 (Tap anywhere to sweep epipolar line across Photo 2!)
+                    // Photo 1 (Tap or drag anywhere to sweep epipolar line across Photo 2!)
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -989,8 +1035,20 @@ private fun LiveStereoSfmLab(
                                     }
                                 }
                             }
+                            .pointerInput(Unit) {
+                                detectDragGestures { change, _ ->
+                                    change.consume()
+                                    if (size.width > 0 && size.height > 0) {
+                                        val off = change.position
+                                        tappedLeftNorm = Vec2(
+                                            (off.x / size.width.toDouble()).coerceIn(0.03, 0.97),
+                                            (off.y / size.height.toDouble()).coerceIn(0.03, 0.97)
+                                        )
+                                    }
+                                }
+                            }
                     ) {
-                        Image(bitmap = sr.bmp1.asImageBitmap(), contentDescription = "View 1", contentScale = ContentScale.FillBounds, modifier = Modifier.fillMaxSize())
+                        Image(bitmap = bmp1Img, contentDescription = "View 1", contentScale = ContentScale.FillBounds, modifier = Modifier.fillMaxSize())
                         Canvas(modifier = Modifier.fillMaxSize()) {
                             val sx = size.width / capW.toFloat()
                             val sy = size.height / capH.toFloat()
@@ -1003,7 +1061,7 @@ private fun LiveStereoSfmLab(
                             }
                         }
                         Text(
-                            "Tap Photo 1",
+                            "Tap/Drag Photo 1",
                             color = LabColors.Accent, fontSize = 9.5.sp, fontWeight = FontWeight.Bold,
                             modifier = Modifier.align(Alignment.TopStart).padding(6.dp)
                                 .background(LabColors.Background.copy(alpha = 0.8f), RoundedCornerShape(5.dp))
@@ -1019,7 +1077,7 @@ private fun LiveStereoSfmLab(
                             .clip(RoundedCornerShape(12.dp))
                             .border(1.dp, LabColors.Accel.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
                     ) {
-                        Image(bitmap = sr.bmp2.asImageBitmap(), contentDescription = "View 2", contentScale = ContentScale.FillBounds, modifier = Modifier.fillMaxSize())
+                        Image(bitmap = bmp2Img, contentDescription = "View 2", contentScale = ContentScale.FillBounds, modifier = Modifier.fillMaxSize())
                         Canvas(modifier = Modifier.fillMaxSize()) {
                             val sx = size.width / capW.toFloat()
                             val sy = size.height / capH.toFloat()
@@ -1053,14 +1111,8 @@ private fun LiveStereoSfmLab(
                     }
                 }
             } else {
-                // Interactive OpenGL 3D Point Cloud of the Real Reconstructed Scene!
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(310.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .border(1.dp, LabColors.Success.copy(alpha = 0.6f), RoundedCornerShape(16.dp))
-                ) {
+                // Interactive OpenGL 3D Point Cloud pinned outside verticalScroll!
+                ViewportOverlayContainer(height = 290.dp) {
                     Viewport3D(renderer = renderer, sceneState = liveSceneState, modifier = Modifier.fillMaxSize())
                     Row(
                         modifier = Modifier
@@ -1077,61 +1129,68 @@ private fun LiveStereoSfmLab(
                 }
             }
 
-            // Live Reconstruction Diagnostics Card
             Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .background(LabColors.Surface, RoundedCornerShape(14.dp))
-                    .border(1.dp, LabColors.Border, RoundedCornerShape(14.dp))
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                val rotDeg = sr.decomp.bestPose21.rotation.log().norm() * 180.0 / PI
-                val tHat = sr.decomp.bestPose21.translation.normalized()
-
-                if (sr.decomp.medianParallaxDeg < 2.0) {
-                    Text(
-                        "Low Parallax (α = ${"%.1f".format(sr.decomp.medianParallaxDeg)}°): Camera motion was nearly pure rotation — sidestep wider (20–30 cm) for cleaner 3D depth!",
-                        color = LabColors.Accel,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.fillMaxWidth().background(LabColors.Accel.copy(alpha = 0.12f), RoundedCornerShape(8.dp)).padding(8.dp)
-                    )
-                }
-
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    StatCell9("Inliers", "${sr.ransac.inliers.size}/${sr.totalMatches}", LabColors.Success)
-                    StatCell9("Sampson", "${"%.2f".format(sr.ransac.rmsSampsonPx)} px", LabColors.Accent)
-                    StatCell9("Rot θ", "${"%.1f".format(rotDeg)}°", LabColors.Accel)
-                    StatCell9("Parallax α", "${"%.1f".format(sr.decomp.medianParallaxDeg)}°", LabColors.Gyro)
-                }
-
-                CheiralityVoteStrip(candidates = sr.decomp.candidates, bestIndex = sr.decomp.bestIndex)
-
-                Text(
-                    text = "Unit baseline t̂ = [${"%+.2f".format(tHat.x)}, ${"%+.2f".format(tHat.y)}, ${"%+.2f".format(tHat.z)}]  (scale unobservable in monocular SfM!)",
-                    color = LabColors.TextSecondary,
-                    fontSize = 10.5.sp,
-                    fontFamily = FontFamily.Monospace
-                )
-
-                OutlinedButton(
-                    onClick = {
-                        stereoResult = null
-                        view1Bmp = null
-                        view1Gray = null
-                        view1Feats = emptyList()
-                        tappedLeftNorm = null
-                        statusMsg = null
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(10.dp)
+                // Live Reconstruction Diagnostics Card
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(LabColors.Surface, RoundedCornerShape(14.dp))
+                        .border(1.dp, LabColors.Border, RoundedCornerShape(14.dp))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("Capture New Stereo Pair", fontSize = 12.sp, color = LabColors.Accent)
+                    val rotDeg = sr.decomp.bestPose21.rotation.log().norm() * 180.0 / PI
+                    val tHat = sr.decomp.bestPose21.translation.normalized()
+
+                    if (sr.decomp.medianParallaxDeg < 2.0) {
+                        Text(
+                            "Low Parallax (α = ${"%.1f".format(sr.decomp.medianParallaxDeg)}°): Camera motion was nearly pure rotation — sidestep wider (20–30 cm) for cleaner 3D depth!",
+                            color = LabColors.Accel,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.fillMaxWidth().background(LabColors.Accel.copy(alpha = 0.12f), RoundedCornerShape(8.dp)).padding(8.dp)
+                        )
+                    }
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        StatCell9("Inliers", "${sr.ransac.inliers.size}/${sr.totalMatches}", LabColors.Success)
+                        StatCell9("Sampson", "${"%.2f".format(sr.ransac.rmsSampsonPx)} px", LabColors.Accent)
+                        StatCell9("Rot θ", "${"%.1f".format(rotDeg)}°", LabColors.Accel)
+                        StatCell9("Parallax α", "${"%.1f".format(sr.decomp.medianParallaxDeg)}°", LabColors.Gyro)
+                    }
+
+                    CheiralityVoteStrip(candidates = sr.decomp.candidates, bestIndex = sr.decomp.bestIndex)
+
+                    Text(
+                        text = "Unit baseline t̂ = [${"%+.2f".format(tHat.x)}, ${"%+.2f".format(tHat.y)}, ${"%+.2f".format(tHat.z)}]  (scale unobservable in monocular SfM!)",
+                        color = LabColors.TextSecondary,
+                        fontSize = 10.5.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+
+                    OutlinedButton(
+                        onClick = {
+                            stereoResult = null
+                            view1Bmp = null
+                            view1Gray = null
+                            view1Feats = emptyList()
+                            tappedLeftNorm = null
+                            statusMsg = null
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text("Capture New Stereo Pair", fontSize = 12.sp, color = LabColors.Accent)
+                    }
                 }
+                Spacer(modifier = Modifier.height(14.dp))
             }
         }
-        Spacer(modifier = Modifier.height(14.dp))
     }
 }
 
