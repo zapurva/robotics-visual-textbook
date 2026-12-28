@@ -366,4 +366,89 @@ class VisualInertialTest {
         val errDeg = (res.rCamFromBody.inverse() * trueRcb).log().norm() * 180.0 / PI
         assertTrue("Hand-eye error should remain tiny (got $errDeg deg)", errDeg < 1e-3)
     }
+
+    @Test
+    fun preintegrationCovarianceIsSymmetricPositiveDefiniteAndClearsOnReset() {
+        val sigmaG = 0.01
+        val sigmaA = 0.1
+        val pre = ImuPreintegrator(gyroNoiseDensity = sigmaG, accelNoiseDensity = sigmaA)
+        val dt = 0.01
+        val steps = 50
+        for (i in 0 until steps) {
+            pre.integrate(Vec3(0.3, -0.2, 0.5), Vec3(0.8, -0.4, 9.81), dt)
+        }
+        val snap = pre.snapshot()
+        assertEquals(81, snap.covariance9x9.size)
+
+        // Symmetry check
+        for (r in 0 until 9) {
+            for (c in 0 until 9) {
+                assertEquals(snap.covAt(r, c), snap.covAt(c, r), 1e-12)
+            }
+        }
+
+        // All eigenvalues must be strictly positive (SPD)
+        val covMat = Array(9) { r -> DoubleArray(9) { c -> snap.covAt(r, c) } }
+        val eig = LinearAlgebra.jacobiSymmetricEigen(covMat)
+        assertTrue("Smallest eigenvalue must be > 0 (got ${eig.minEigenvalue()})", eig.minEigenvalue() > 0.0)
+
+        // Rotation diagonal variance should be ~ sigma_g^2 * T
+        val totalT = steps * dt
+        assertEquals(sigmaG * sigmaG * totalT, snap.covAt(0, 0), 1e-4)
+
+        // Reset zeroes covariance completely
+        pre.reset()
+        val after = pre.snapshot()
+        assertTrue(after.covariance9x9.all { it == 0.0 })
+    }
+
+    @Test
+    fun midpointPreintegrationImprovesAccuracyOverEulerOnCurvedMotion() {
+        // Constant angular acceleration omega(t) = [0, 0, alpha * t], exact angle theta(T) = 0.5 * alpha * T^2
+        val alpha = 1.6
+        val totalT = 1.0
+        val steps = 20
+        val dt = totalT / steps
+        val euler = ImuPreintegrator(useMidpoint = false)
+        val midpoint = ImuPreintegrator(useMidpoint = true)
+        val accel = Vec3(0.0, 0.0, 9.81)
+
+        // Feed the exact same sample stream omega(t_k) to both integrators
+        for (i in 1..steps) {
+            val omega = Vec3(0.0, 0.0, alpha * i * dt)
+            euler.integrate(omega, accel, dt)
+            midpoint.integrate(omega, accel, dt)
+        }
+        val trueTheta = 0.5 * alpha * totalT * totalT
+        val eulerErr = kotlin.math.abs(euler.snapshot().deltaR.log().z - trueTheta)
+        val midErr = kotlin.math.abs(midpoint.snapshot().deltaR.log().z - trueTheta)
+        assertTrue("RK2 midpoint error ($midErr) must beat Euler ($eulerErr)", midErr < eulerErr * 0.25)
+    }
+
+    @Test
+    fun vioLinearScaleRecoveryHandlesNonZeroCameraImuLeverArm() {
+        val sim = VisualInertial.simulateVioTrajectory(
+            trueScaleMeters = 1.4,
+            excitationAccel = 2.6
+        )
+        val leverArm = Vec3(0.08, -0.05, 0.03) // 10 cm camera-to-IMU offset
+        // Visual SfM observes camera center p_{WC_k} = p_{WB_k} + R_{WB_k} * p_{BC}, scaled by 1/s
+        val camUnitless = sim.truePositionsMeters.indices.map { k ->
+            val pCamMetric = sim.truePositionsMeters[k] + sim.bodyRotations[k] * leverArm
+            pCamMetric * (1.0 / sim.trueScaleMeters)
+        }
+
+        // Without lever arm compensation, scale is biased; WITH lever arm, exact scale & gravity are recovered!
+        val withLever = VisualInertial.solveMetricScaleAndGravity(
+            bodyRotationsWorld = sim.bodyRotations,
+            unitlessPositionsWorld = camUnitless,
+            preintegrations = sim.preintegrations,
+            knownGravityWorld = null,
+            leverArmBodyToCam = leverArm
+        )
+        assertNotNull(withLever)
+        assertEquals(sim.trueScaleMeters, withLever!!.metricScale, 0.02)
+        assertEquals(9.81, withLever.gravityNorm, 0.08)
+        assertTrue(withLever.isScaleObservable)
+    }
 }

@@ -156,7 +156,12 @@ object HomographySolver {
         )
 
         val hRaw = if (normalize) {
-            val tDstInv = LinearAlgebra.invert3x3(tDst) ?: return null
+            val invS = 1.0 / tDst.m00
+            val tDstInv = Mat3(
+                invS, 0.0, -tDst.m02 * invS,
+                0.0, invS, -tDst.m12 * invS,
+                0.0, 0.0, 1.0
+            )
             tDstInv * hNorm * tSrc
         } else {
             hNorm

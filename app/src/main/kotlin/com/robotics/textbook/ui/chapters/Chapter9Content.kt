@@ -128,7 +128,7 @@ Even though a pixel \(\mathbf{u}_1\) in View 1 no longer determines a unique pix
         // 9.2
         TextbookBlock.Heading("9.2", "Essential (E) vs. Fundamental (F) Matrices"),
         TextbookBlock.Prose(
-            """Let Camera 1 define the world frame (\(T_{1W} = [I \mid \mathbf{0}]\)) and let Camera 2 have relative pose \(T_{21} = [R \mid \mathbf{t}] \in SE(3)\), so any 3D point transforms as \(\mathbf{X}_2 = R\mathbf{X}_1 + \mathbf{t}\). Because \(\mathbf{X}_2\), \(\mathbf{t}\), and \(R\mathbf{X}_1\) lie in the same epipolar plane, their scalar triple product vanishes identically:"""
+            """Let Camera 1 define the world frame (\(T_{1W} = [I \mid \mathbf{0}]\)) and let Camera 2 have relative pose \(T_{21} = [R \mid \mathbf{t}] \in SE(3)\), so any 3D point transforms as \(\mathbf{X}_2 = R\mathbf{X}_1 + \mathbf{t}\). Because \(\mathbf{X}_2\), \(\mathbf{t}\), and \(R\mathbf{X}_1\) lie in the same epipolar plane, their scalar triple product vanishes identically (Longuet-Higgins 1981):"""
         ),
         TextbookBlock.Equation(
             latex = """\hat{\mathbf{x}}_2^\top \underbrace{([\mathbf{t}]_\times R)}_{E} \hat{\mathbf{x}}_1 = 0, \qquad \tilde{\mathbf{u}}_2^\top \underbrace{(K_2^{-\top} E K_1^{-1})}_{F} \tilde{\mathbf{u}}_1 = 0""",
@@ -144,7 +144,7 @@ Even though a pixel \(\mathbf{u}_1\) in View 1 no longer determines a unique pix
         // 9.3
         TextbookBlock.Heading("9.3", "Hartley Normalized 8-Point Algorithm & Sampson RANSAC"),
         TextbookBlock.Prose(
-            """Notice that the pixel epipolar equation \(\tilde{\mathbf{u}}_2^\top F \tilde{\mathbf{u}}_1 = 0\) is **purely linear** in the 9 entries of \(F\)! Stacking \(N \ge 8\) correspondences gives a \(N\times 9\) homogeneous system \(A\mathbf{f} = \mathbf{0}\) solved just like Chapter 7's DLT—with two crucial upgrades: **Hartley isotropic normalization** (preventing \(10^8\) conditioning blow-up) and **SVD rank-2 enforcement** (zeroing the smallest singular value \(\sigma_3 \to 0\) so all epipolar lines meet cleanly at a single epipole)."""
+            """Notice that the pixel epipolar equation \(\tilde{\mathbf{u}}_2^\top F \tilde{\mathbf{u}}_1 = 0\) is **purely linear** in the 9 entries of \(F\)! Stacking \(N \ge 8\) correspondences gives an \(N\times 9\) homogeneous system \(A\mathbf{f} = \mathbf{0}\) solved just like Chapter 7's DLT—with two crucial upgrades from **Hartley (1997)**: **isotropic normalization** (preventing \(10^8\) conditioning blow-up) and **SVD rank-2 enforcement** (zeroing \(\sigma_3 \to 0\) so all epipolar lines meet cleanly at a single epipole), wrapped inside adaptive **RANSAC** (Fischler & Bolles 1981)."""
         ),
         TextbookBlock.Derivation(
             title = "Derive the Normalized 8-Point System, Rank-2 Projection & Sampson Error",
@@ -154,11 +154,11 @@ Even though a pixel \(\mathbf{u}_1\) in View 1 no longer determines a unique pix
                     equationLatex = """\begin{bmatrix} \hat{x}_2\hat{x}_1 & \hat{x}_2\hat{y}_1 & \hat{x}_2 & \hat{y}_2\hat{x}_1 & \hat{y}_2\hat{y}_1 & \hat{y}_2 & \hat{x}_1 & \hat{y}_1 & 1 \end{bmatrix} \hat{\mathbf{f}} = 0"""
                 ),
                 DerivationStep(
-                    prose = """**2. Enforce \(\mathrm{rank}(F) = 2\) via Frobenius-optimal SVD projection:** The smallest eigenvector of \(A^\top A\) gives a full-rank \(\hat{F}_0 = U\,\mathrm{diag}(\sigma_1, \sigma_2, \sigma_3)\,V^\top\). Setting \(\sigma_3 = 0\) finds the closest rank-2 matrix in Frobenius norm, then un-normalizes back to pixel space:""",
+                    prose = """**2. Enforce \(\mathrm{rank}(F) = 2\) via Frobenius-optimal SVD projection:** The smallest right singular vector of \(A\) (via direct thin SVD) gives a full-rank \(\hat{F}_0 = U\,\mathrm{diag}(\sigma_1, \sigma_2, \sigma_3)\,V^\top\). Setting \(\sigma_3 = 0\) finds the closest rank-2 matrix in Frobenius norm, then un-normalizes back to pixel space:""",
                     equationLatex = """\hat{F} = U\,\mathrm{diag}(\sigma_1, \sigma_2, 0)\,V^\top, \qquad F = T_2^\top \hat{F} T_1"""
                 ),
                 DerivationStep(
-                    prose = """**3. Score RANSAC inliers with Sampson geometric distance:** Raw algebraic residual \(|\tilde{\mathbf{u}}_2^\top F \tilde{\mathbf{u}}_1|\) is scale-dependent and biased toward high-gradient regions. Dividing by the squared gradient norm of the epipolar constraint yields the first-order pixel reprojection error:""",
+                    prose = """**3. Score RANSAC inliers with Sampson geometric distance:** Raw algebraic residual \(|\tilde{\mathbf{u}}_2^\top F \tilde{\mathbf{u}}_1|\) is scale-dependent and biased toward high-gradient regions. Dividing by the squared gradient norm of the epipolar constraint yields the first-order pixel reprojection error (Hartley & Zisserman 2004, §11.4.3):""",
                     equationLatex = """d_{\text{Sampson}}^2(\mathbf{u}_1, \mathbf{u}_2; F) = \frac{(\tilde{\mathbf{u}}_2^\top F \tilde{\mathbf{u}}_1)^2}{(F\tilde{\mathbf{u}}_1)_x^2 + (F\tilde{\mathbf{u}}_1)_y^2 + (F^\top\tilde{\mathbf{u}}_2)_x^2 + (F^\top\tilde{\mathbf{u}}_2)_y^2}"""
                 )
             )
@@ -167,7 +167,7 @@ Even though a pixel \(\mathbf{u}_1\) in View 1 no longer determines a unique pix
         // 9.4
         TextbookBlock.Heading("9.4", "4-Fold Essential Decomposition, Cheirality & DLT Triangulation"),
         TextbookBlock.Prose(
-            """Once we know \(K\) (from Chapter 8 or factory Camera2 calibration), we upgrade \(F \to E = K_2^\top F K_1\) and project onto the Essential manifold by clamping its singular values to \((1, 1, 0)\). Factoring \(E = U\,\mathrm{diag}(1, 1, 0)\,V^\top\) (with \(\det U = \det V = +1\)) using the \(90^\circ\) Z-rotation matrix \(W\) yields **exactly four twisted-pair candidate poses** \((R, \hat{\mathbf{t}})\):"""
+            """Once we know \(K\) (from Chapter 8 or factory Camera2 calibration), we upgrade \(F \to E = K_2^\top F K_1\) and project onto the Essential manifold by clamping its singular values to \((1, 1, 0)\). Factoring \(E = U\,\mathrm{diag}(1, 1, 0)\,V^\top\) (with \(\det U = \det V = +1\)) using the \(90^\circ\) Z-rotation matrix \(W\) yields **exactly four twisted-pair candidate poses** \((R, \hat{\mathbf{t}})\) (Hartley & Zisserman 2004, §9.6.2):"""
         ),
         TextbookBlock.Equation(
             latex = """W = \begin{bmatrix} 0 & -1 & 0 \\ 1 & 0 & 0 \\ 0 & 0 & 1 \end{bmatrix}, \qquad R \in \{U W V^\top,\; U W^\top V^\top\}, \qquad \hat{\mathbf{t}} \in \{+\mathbf{u}_3,\; -\mathbf{u}_3\}""",
@@ -185,7 +185,7 @@ Even though a pixel \(\mathbf{u}_1\) in View 1 no longer determines a unique pix
                     equationLatex = """[\mathbf{u}_3]_\times (U W V^\top) = U \left([\mathbf{e}_3]_\times W\right) V^\top = -U\,\mathrm{diag}(1,1,0)\,V^\top = -E"""
                 ),
                 DerivationStep(
-                    prose = """**2. Linear 4×4 DLT Triangulation:** Given candidate pose \(P_1 = [I \mid \mathbf{0}]\), \(P_2 = [R \mid \mathbf{t}]\) and undistorted normalized rays \(\mathbf{x}_1 = (x_1, y_1)\), \(\mathbf{x}_2 = (x_2, y_2)\), the cross-product equations \(\tilde{\mathbf{x}}_k \times (P_k \tilde{\mathbf{X}}) = \mathbf{0}\) stack into a \(4\times 4\) homogeneous system whose smallest right singular vector gives \(\tilde{\mathbf{X}} = [X, Y, Z, W]^\top\):""",
+                    prose = """**2. Linear 4×4 DLT (and Optimal §12.5) Triangulation:** Given candidate pose \(P_1 = [I \mid \mathbf{0}]\), \(P_2 = [R \mid \mathbf{t}]\) and undistorted normalized rays \(\mathbf{x}_1 = (x_1, y_1)\), \(\mathbf{x}_2 = (x_2, y_2)\), the cross-product equations \(\tilde{\mathbf{x}}_k \times (P_k \tilde{\mathbf{X}}) = \mathbf{0}\) stack into a \(4\times 4\) homogeneous system whose smallest right singular vector gives \(\tilde{\mathbf{X}} = [X, Y, Z, W]^\top\) (for exact Maximum-Likelihood pixel optimality under noise, `:core-math` also implements Hartley & Zisserman's degree-6 polynomial optimal triangulation `triangulateOptimalHZ` from §12.5):""",
                     equationLatex = """\begin{bmatrix} x_1 \mathbf{p}_{1,3}^\top - \mathbf{p}_{1,1}^\top \\ y_1 \mathbf{p}_{1,3}^\top - \mathbf{p}_{1,2}^\top \\ x_2 \mathbf{p}_{2,3}^\top - \mathbf{p}_{2,1}^\top \\ y_2 \mathbf{p}_{2,3}^\top - \mathbf{p}_{2,2}^\top \end{bmatrix} \tilde{\mathbf{X}} = \mathbf{0} \implies \mathbf{X}_1 = \frac{1}{W}\begin{bmatrix} X \\ Y \\ Z \end{bmatrix}"""
                 ),
                 DerivationStep(

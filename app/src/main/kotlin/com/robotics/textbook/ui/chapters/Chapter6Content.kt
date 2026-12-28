@@ -107,7 +107,7 @@ Combining rotation \(R \in SO(3)\) and translation \(\mathbf{t} \in \mathbb{R}^3
             caption = """Extrinsic pose \(T_{CW}\) transforms a 3D world point into the camera frame: \(\mathbf{P}_C = R_{CW}\mathbf{P}_W + \mathbf{t}_{CW}\). Notice the camera's own optical center in world coordinates is \(\mathbf{O}_W = -R_{CW}^\top \mathbf{t}_{CW}\)!"""
         ),
         TextbookBlock.Prose(
-            """Just like \(SO(3)\), \(SE(3)\) is a curved **Lie group** whose tangent space at the identity is the 6D Lie algebra \(\mathfrak{se}(3)\). Stacking a translational twist \(\boldsymbol{\rho} \in \mathbb{R}^3\) and rotation vector \(\boldsymbol{\phi} \in \mathbb{R}^3\) into \(\boldsymbol{\xi} = [\boldsymbol{\rho};\; \boldsymbol{\phi}] \in \mathbb{R}^6\):"""
+            """Just like \(SO(3)\), \(SE(3)\) is a curved **Lie group** whose tangent space at the identity is the 6D Lie algebra \(\mathfrak{se}(3)\) (following Solà et al. 2018 and Barfoot 2017). Stacking a translational twist \(\boldsymbol{\rho} \in \mathbb{R}^3\) and rotation vector \(\boldsymbol{\phi} \in \mathbb{R}^3\) into \(\boldsymbol{\xi} = [\boldsymbol{\rho};\; \boldsymbol{\phi}] \in \mathbb{R}^6\):"""
         ),
         TextbookBlock.Equation(
             latex = """[\boldsymbol{\xi}]_\wedge \triangleq \begin{bmatrix} [\boldsymbol{\phi}]_\times & \boldsymbol{\rho} \\ \mathbf{0}^\top & 0 \end{bmatrix} \in \mathfrak{se}(3) \implies \mathrm{Exp}(\boldsymbol{\xi}) = \exp([\boldsymbol{\xi}]_\wedge) = \begin{bmatrix} \mathrm{Exp}(\boldsymbol{\phi}) & J_l(\boldsymbol{\phi})\,\boldsymbol{\rho} \\ \mathbf{0}^\top & 1 \end{bmatrix}""",
@@ -172,7 +172,7 @@ Because division by \(Z\) is nonlinear in Euclidean coordinates, projective geom
             caption = """Radial distortion warps straight lines outward (barrel, \(k_1 < 0\), common on wide phone lenses) or inward (pincushion, \(k_1 > 0\))."""
         ),
         TextbookBlock.Prose(
-            """Crucially, lens distortion acts on the **normalized image plane** \((x_n, y_n) = (X/Z, Y/Z)\) *before* multiplying by \(K\). The standard **Brown–Conrady model** adds radial distortion \((k_1, k_2, k_3)\) plus tangential decentering distortion \((p_1, p_2)\) (when lens elements aren't perfectly parallel to the CMOS sensor):"""
+            """Crucially, lens distortion acts on the **normalized image plane** \((x_n, y_n) = (X/Z, Y/Z)\) *before* multiplying by \(K\). The standard **Brown–Conrady model** (Conrady 1919; Brown 1966) adds radial distortion \((k_1, k_2, k_3)\) plus tangential decentering distortion \((p_1, p_2)\) (when lens elements aren't perfectly parallel to the CMOS sensor):"""
         ),
         TextbookBlock.Equation(
             latex = """\begin{aligned} x_d &= x_n\!\left(1 + k_1 r^2 + k_2 r^4 + k_3 r^6\right) + 2p_1 x_n y_n + p_2(r^2 + 2x_n^2) \\ y_d &= y_n\!\left(1 + k_1 r^2 + k_2 r^4 + k_3 r^6\right) + p_1(r^2 + 2y_n^2) + 2p_2 x_n y_n \end{aligned}, \qquad r^2 = x_n^2 + y_n^2""",

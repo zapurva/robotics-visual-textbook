@@ -337,24 +337,30 @@ object ImageFeatures {
 
     /**
      * Estimates a robust planar homography H mapping match.first -> match.second using seeded RANSAC
-     * with Hartley-normalized DLT and symmetric transfer error, followed by least-squares refit
-     * on the full consensus inlier set.
+     * with Hartley-normalized DLT, adaptive iteration count N = ceil(log(1-p)/log(1-w^4)),
+     * convex orientation-preservation filtering, and symmetric transfer error, followed by
+     * least-squares refit on the full consensus inlier set.
      */
     fun estimateHomographyRansac(
         matches: List<Pair<Vec2, Vec2>>,
         inlierThreshPx: Double = 3.0,
         maxIters: Int = 350,
-        seed: Long = 1337L
+        seed: Long = 1337L,
+        confidence: Double = 0.995
     ): RansacHomographyResult? {
         if (matches.size < 4) return null
         val rng = java.util.Random(seed)
         val threshSq = inlierThreshPx * inlierThreshPx
+        val logOneMinusP = kotlin.math.ln((1.0 - confidence).coerceIn(1e-9, 0.5))
 
         var bestInlierIndices = IntArray(0)
         var bestErrorSum = Double.POSITIVE_INFINITY
         val sampleIdx = IntArray(4)
+        var effectiveMaxIters = maxIters
 
-        for (iter in 0 until maxIters) {
+        var iter = 0
+        while (iter < effectiveMaxIters) {
+            iter++
             // Draw 4 distinct indices
             var k = 0
             var tries = 0
@@ -369,7 +375,7 @@ object ImageFeatures {
 
             val src4 = listOf(matches[sampleIdx[0]].first, matches[sampleIdx[1]].first, matches[sampleIdx[2]].first, matches[sampleIdx[3]].first)
             val dst4 = listOf(matches[sampleIdx[0]].second, matches[sampleIdx[1]].second, matches[sampleIdx[2]].second, matches[sampleIdx[3]].second)
-            if (isDegenerateQuad(src4) || isDegenerateQuad(dst4)) continue
+            if (isDegenerateQuad(src4) || isDegenerateQuad(dst4) || !preservesQuadOrientation(src4, dst4)) continue
 
             val res = HomographySolver.solveDlt(src4, dst4, normalize = true) ?: continue
             val h = res.h
@@ -393,8 +399,14 @@ object ImageFeatures {
             if (count > bestInlierIndices.size || (count == bestInlierIndices.size && errSum < bestErrorSum)) {
                 bestInlierIndices = inliers.copyOf(count)
                 bestErrorSum = errSum
-                // Early exit if consensus is very strong
-                if (count > matches.size * 0.85 && iter > 60) break
+                val w = (count.toDouble() / matches.size).coerceIn(1e-6, 1.0)
+                val w4 = w * w * w * w
+                if (w4 >= 1.0 - 1e-12) {
+                    effectiveMaxIters = min(effectiveMaxIters, max(iter, 16))
+                } else {
+                    val adaptiveN = kotlin.math.ceil(logOneMinusP / kotlin.math.ln(1.0 - w4)).toInt()
+                    effectiveMaxIters = min(effectiveMaxIters, max(adaptiveN, 20))
+                }
             }
         }
 
@@ -415,7 +427,8 @@ object ImageFeatures {
         )
     }
 
-    private fun isDegenerateQuad(pts: List<Vec2>): Boolean {
+    internal fun isDegenerateQuad(pts: List<Vec2>): Boolean {
+        if (pts.size != 4) return true
         // Reject if any 3 points are nearly collinear
         val triples = arrayOf(
             Triple(0, 1, 2), Triple(0, 1, 3), Triple(0, 2, 3), Triple(1, 2, 3)
@@ -428,6 +441,24 @@ object ImageFeatures {
             if (scale < 1e-3 || cross < 0.04 * scale) return true
         }
         return false
+    }
+
+    /**
+     * Checks that a planar homography mapping [src] -> [dst] preserves cyclic triangle orientation
+     * across all 4 point triples (rejecting physically impossible reflected or bowtie 4-point samples
+     * where the plane would cross the camera's principal plane between points).
+     */
+    internal fun preservesQuadOrientation(src: List<Vec2>, dst: List<Vec2>): Boolean {
+        if (src.size != 4 || dst.size != 4) return false
+        val triples = arrayOf(
+            Triple(0, 1, 2), Triple(0, 1, 3), Triple(0, 2, 3), Triple(1, 2, 3)
+        )
+        for ((a, b, c) in triples) {
+            val sCross = (src[b].x - src[a].x) * (src[c].y - src[a].y) - (src[b].y - src[a].y) * (src[c].x - src[a].x)
+            val dCross = (dst[b].x - dst[a].x) * (dst[c].y - dst[a].y) - (dst[b].y - dst[a].y) * (dst[c].x - dst[a].x)
+            if (sCross * dCross <= 0.0) return false
+        }
+        return true
     }
 
     /**

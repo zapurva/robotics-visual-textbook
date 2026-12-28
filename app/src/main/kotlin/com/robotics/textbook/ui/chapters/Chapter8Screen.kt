@@ -1,25 +1,21 @@
 package com.robotics.textbook.ui.chapters
 
-import android.graphics.SurfaceTexture
 import android.view.TextureView
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -27,11 +23,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -39,49 +32,45 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.robotics.textbook.camera.Camera2Controller
-import com.robotics.textbook.camera.CameraPermissionPromptCard
 import com.robotics.textbook.camera.CameraPermissionState
 import com.robotics.textbook.camera.rememberCameraPermissionState
 import com.robotics.textbook.math.CalibrationLmResult
 import com.robotics.textbook.math.CameraCalibration
 import com.robotics.textbook.math.CameraIntrinsics
 import com.robotics.textbook.math.DistortionCoeffs
-import com.robotics.textbook.math.GrayImage
 import com.robotics.textbook.math.ImageFeatures
 import com.robotics.textbook.math.PlanarCalibrationView
 import com.robotics.textbook.math.Vec2
 import com.robotics.textbook.math.Vec3
 import com.robotics.textbook.math.ZhangClosedFormResult
+import com.robotics.textbook.ui.components.Camera2PreviewSurface
+import com.robotics.textbook.ui.components.CameraPermissionGate
 import com.robotics.textbook.ui.components.ChapterLabShell
+import com.robotics.textbook.ui.components.ConvergenceSparkline
+import com.robotics.textbook.ui.components.DraggableQuadOverlay
+import com.robotics.textbook.ui.components.LabSegmentedControl
+import com.robotics.textbook.ui.components.LabSlider
 import com.robotics.textbook.ui.components.LatexFormulaCard
+import com.robotics.textbook.ui.components.rememberDisplayRotationDegrees
+import com.robotics.textbook.ui.components.toGrayImage
 import com.robotics.textbook.ui.theme.LabColors
 import com.robotics.textbook.ui.theme.LabIcons
 import com.robotics.textbook.ui.theme.fmt
@@ -92,7 +81,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
-import kotlin.math.hypot
 import kotlin.math.max
 
 private const val MAX_CALIB_VIEWS = 15
@@ -540,7 +528,10 @@ private fun VirtualCalibrationRigSandbox(resetTrigger: Int) {
 
                 // LM Convergence Sparkline
                 if (lm != null && lm.rmsHistory.size >= 2) {
-                    LmSparkline(history = lm.rmsHistory)
+                    ConvergenceSparkline(
+                        title = "Schur-LM Convergence: ${fmt("%.2f", lm.rmsHistory.first())} px → ${fmt("%.2f", lm.rmsHistory.last())} px (${lm.rmsHistory.size - 1} steps)",
+                        history = lm.rmsHistory
+                    )
                 }
             }
         }
@@ -555,11 +546,11 @@ private fun VirtualCalibrationRigSandbox(resetTrigger: Int) {
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Text("Ground-Truth Lens & Next Board Pose", color = LabColors.Accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            LabeledSlider8("Focal Length f", "${fmt("%.0f", focalMm)} mm", focalMm, 18f..50f, LabColors.Accent) { focalMm = it }
-            LabeledSlider8("Barrel/Pincushion k₁", fmt("%+.2f", trueK1), trueK1, -0.35f..0.20f, LabColors.Accel) { trueK1 = it }
-            LabeledSlider8("Corner Noise σ", "${fmt("%.2f", noiseStdPx)} px", noiseStdPx, 0f..1.2f, LabColors.Gyro) { noiseStdPx = it }
-            LabeledSlider8("Next Board Yaw", "${fmt("%+.0f", yawDeg)}°", yawDeg, -40f..40f, LabColors.Success) { yawDeg = it }
-            LabeledSlider8("Next Board Pitch", "${fmt("%+.0f", pitchDeg)}°", pitchDeg, -40f..40f, LabColors.Success) { pitchDeg = it }
+            LabSlider("Focal Length f", "${fmt("%.0f", focalMm)} mm", focalMm, 18f..50f, LabColors.Accent, onValueChange = { focalMm = it })
+            LabSlider("Barrel/Pincushion k₁", fmt("%+.2f", trueK1), trueK1, -0.35f..0.20f, LabColors.Accel, onValueChange = { trueK1 = it })
+            LabSlider("Corner Noise σ", "${fmt("%.2f", noiseStdPx)} px", noiseStdPx, 0f..1.2f, LabColors.Gyro, onValueChange = { noiseStdPx = it })
+            LabSlider("Next Board Yaw", "${fmt("%+.0f", yawDeg)}°", yawDeg, -40f..40f, LabColors.Success, onValueChange = { yawDeg = it })
+            LabSlider("Next Board Pitch", "${fmt("%+.0f", pitchDeg)}°", pitchDeg, -40f..40f, LabColors.Success, onValueChange = { pitchDeg = it })
 
             OutlinedButton(
                 onClick = { capturedViews = emptyList() },
@@ -573,38 +564,6 @@ private fun VirtualCalibrationRigSandbox(resetTrigger: Int) {
     }
 }
 
-@Composable
-private fun LmSparkline(history: List<Double>) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(LabColors.Background, RoundedCornerShape(8.dp))
-            .border(1.dp, LabColors.Border, RoundedCornerShape(8.dp))
-            .padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Text(
-            text = "Schur-LM Convergence: ${fmt("%.2f", history.first())} px → ${fmt("%.2f", history.last())} px (${history.size - 1} steps)",
-            color = LabColors.Success,
-            fontSize = 10.5.sp,
-            fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.SemiBold
-        )
-        Canvas(modifier = Modifier.fillMaxWidth().height(42.dp)) {
-            val maxV = history.maxOrNull()?.coerceAtLeast(0.1) ?: 1.0
-            val minV = 0.0
-            val path = Path()
-            history.forEachIndexed { idx, v ->
-                val x = (idx.toFloat() / (history.size - 1).coerceAtLeast(1)) * size.width
-                val y = size.height - ((v - minV) / (maxV - minV)).toFloat() * (size.height - 6f) - 3f
-                if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
-                drawCircle(LabColors.Success, radius = 2.6f, center = Offset(x, y))
-            }
-            drawPath(path, color = LabColors.Success, style = Stroke(width = 2.2f))
-        }
-    }
-}
-
 // =================================================================================================
 // TAB 3: 3-MODE LIVE CAMERA2 CALIBRATION LAB
 // =================================================================================================
@@ -615,8 +574,8 @@ private fun LiveCalibrationCameraLab(
     controller: Camera2Controller,
     permissionState: CameraPermissionState
 ) {
-    val lifecycleOwner = LocalLifecycleOwner.current
     val hasPermission = permissionState.hasPermission
+    val displayRotationDeg = rememberDisplayRotationDegrees()
     LaunchedEffect(controller) {
         controller.ensureProfileLoaded()
     }
@@ -627,7 +586,6 @@ private fun LiveCalibrationCameraLab(
 
     var mode by rememberSaveable { mutableStateOf(LiveCalibMode.ANY_PLANE) }
     var textureViewRef by remember { mutableStateOf<TextureView?>(null) }
-    var surfaceTexRef by remember { mutableStateOf<SurfaceTexture?>(null) }
 
     // --- Shared Frozen-Frame State for Any Plane & Checkerboard (ViewModel-backed) ---
     var frozenBitmap by vm.frozenBitmapState
@@ -663,30 +621,12 @@ private fun LiveCalibrationCameraLab(
     val captureH = 800
     val rotW = 300
     val rotH = 400
-    val factoryK600 = remember(profile) { profile.intrinsicsForDisplay(captureW, captureH) }
-    val factoryK300 = remember(profile) { profile.intrinsicsForDisplay(rotW, rotH) }
-    val factoryDistDisplay = remember(profile) { profile.distortionForDisplay() }
+    val factoryK600 = remember(profile, displayRotationDeg) { profile.intrinsicsForDisplay(captureW, captureH, displayRotationDeg) }
+    val factoryK300 = remember(profile, displayRotationDeg) { profile.intrinsicsForDisplay(rotW, rotH, displayRotationDeg) }
+    val factoryDistDisplay = remember(profile, displayRotationDeg) { profile.distortionForDisplay(displayRotationDeg) }
 
     // Stream live Camera2 whenever we are NOT reviewing a frozen frame (in Pure Rotation, always stream live preview!)
     val shouldStreamCamera = hasPermission && (mode == LiveCalibMode.PURE_ROTATION || frozenBitmap == null)
-    DisposableEffect(lifecycleOwner, shouldStreamCamera) {
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_RESUME -> {
-                    val st = surfaceTexRef
-                    if (shouldStreamCamera && st != null) controller.start(st)
-                }
-                Lifecycle.Event.ON_PAUSE -> controller.stop()
-                else -> Unit
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        if (!shouldStreamCamera) controller.stop()
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-            controller.stop()
-        }
-    }
 
     // Structured grayscale conversion tied to (frozenBitmap, mode) so Retake/mode switch cancels stale work
     LaunchedEffect(frozenBitmap, mode) {
@@ -696,11 +636,7 @@ private fun LiveCalibrationCameraLab(
             snappedCorners = null
         } else {
             frozenGray = withContext(Dispatchers.Default) {
-                val w = bmp.width
-                val h = bmp.height
-                val px = IntArray(w * h)
-                bmp.getPixels(px, 0, w, 0, 0, w, h)
-                GrayImage.fromArgbPixels(px, w, h)
+                bmp.toGrayImage()
             }
         }
     }
@@ -801,153 +737,66 @@ private fun LiveCalibrationCameraLab(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         // 3-Mode Selector Bar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(LabColors.Surface)
-                .border(1.dp, LabColors.Border, RoundedCornerShape(10.dp))
-                .padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            LiveCalibMode.entries.forEach { m ->
-                val sel = mode == m
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .defaultMinSize(minHeight = 44.dp)
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(if (sel) LabColors.Accent else Color.Transparent)
-                        .selectable(
-                            selected = sel,
-                            role = Role.Tab,
-                            onClick = {
-                                mode = m
-                                frozenBitmap = null
-                                frozenGray = null
-                                snappedCorners = null
-                            }
-                        )
-                        .padding(vertical = 8.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = m.label,
-                        color = if (sel) LabColors.Background else LabColors.TextSecondary,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+        LabSegmentedControl(
+            options = LiveCalibMode.entries,
+            selected = mode,
+            labelOf = { it.label },
+            onSelect = { m ->
+                mode = m
+                frozenBitmap = null
+                frozenGray = null
+                snappedCorners = null
             }
-        }
+        )
 
-        if (!hasPermission) {
-            CameraPermissionPromptCard(
-                description = "Grant camera access to calibrate your phone three ways — Any Plane (book/A4), Guided Sub-Pixel Checkerboard, or Targetless Pure Rotation — and benchmark against factory Camera2 K.",
-                permissionState = permissionState
-            )
-            return@Column
-        }
-
+        CameraPermissionGate(
+            permissionState = permissionState,
+            description = "Grant camera access to calibrate your phone three ways — Any Plane (book/A4), Guided Sub-Pixel Checkerboard, or Targetless Pure Rotation — and benchmark against factory Camera2 K."
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
         // Mode-specific sub-controls (aspect ratio or grid size)
         if (mode == LiveCalibMode.ANY_PLANE) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                CalibPlaneAspect.entries.forEach { a ->
-                    val sel = planeAspect == a
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .defaultMinSize(minHeight = 44.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (sel) LabColors.Accent.copy(alpha = 0.2f) else LabColors.Surface)
-                            .border(1.dp, if (sel) LabColors.Accent else LabColors.Border, RoundedCornerShape(8.dp))
-                            .selectable(
-                                selected = sel,
-                                role = Role.Tab,
-                                onClick = {
-                                    if (planeAspect != a) {
-                                        planeAspect = a
-                                        anyPlaneViews = emptyList()
-                                    }
-                                }
-                            )
-                            .padding(vertical = 6.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(a.label, color = if (sel) LabColors.Accent else LabColors.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            LabSegmentedControl(
+                options = CalibPlaneAspect.entries,
+                selected = planeAspect,
+                labelOf = { it.label },
+                onSelect = { a ->
+                    if (planeAspect != a) {
+                        planeAspect = a
+                        anyPlaneViews = emptyList()
                     }
-                }
-            }
+                },
+                chipStyle = true
+            )
         } else if (mode == LiveCalibMode.CHECKERBOARD) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                CheckerGridSize.entries.forEach { g ->
-                    val sel = checkerGrid == g
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .defaultMinSize(minHeight = 44.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (sel) LabColors.Accent.copy(alpha = 0.2f) else LabColors.Surface)
-                            .border(1.dp, if (sel) LabColors.Accent else LabColors.Border, RoundedCornerShape(8.dp))
-                            .selectable(
-                                selected = sel,
-                                role = Role.Tab,
-                                onClick = {
-                                    if (checkerGrid != g) {
-                                        checkerGrid = g
-                                        checkerViews = emptyList()
-                                        snappedCorners = null
-                                    }
-                                }
-                            )
-                            .padding(vertical = 6.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(g.label, color = if (sel) LabColors.Accent else LabColors.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            LabSegmentedControl(
+                options = CheckerGridSize.entries,
+                selected = checkerGrid,
+                labelOf = { it.label },
+                onSelect = { g ->
+                    if (checkerGrid != g) {
+                        checkerGrid = g
+                        checkerViews = emptyList()
+                        snappedCorners = null
                     }
-                }
-            }
+                },
+                chipStyle = true
+            )
         }
 
         // =========================================================================
         // CAMERA VIEWPORT OR FROZEN CORNER-TAGGING VIEWPORT
         // =========================================================================
         if (shouldStreamCamera) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(3f / 4f)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color.Black)
-                    .border(1.dp, LabColors.Border, RoundedCornerShape(16.dp))
+            Camera2PreviewSurface(
+                controller = controller,
+                shouldStream = shouldStreamCamera,
+                displayRotationDeg = displayRotationDeg,
+                onTextureViewReady = { textureViewRef = it }
             ) {
-                AndroidView(
-                    modifier = Modifier.fillMaxSize(),
-                    factory = { ctx ->
-                        TextureView(ctx).apply {
-                            textureViewRef = this
-                            surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                                override fun onSurfaceTextureAvailable(surface: SurfaceTexture, w: Int, h: Int) {
-                                    surfaceTexRef = surface
-                                    setTransform(controller.profile.centerCropTransformMatrix(w, h))
-                                    controller.start(surface)
-                                }
-                                override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, w: Int, h: Int) {
-                                    setTransform(controller.profile.centerCropTransformMatrix(w, h))
-                                }
-                                override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
-                                    surfaceTexRef = null
-                                    controller.stop()
-                                    return true
-                                }
-                                override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
-                            }
-                        }
-                    }
-                )
-
                 val bannerText = when (mode) {
                     LiveCalibMode.ANY_PLANE -> "View ${anyPlaneViews.size + 1}: Tilt a ${planeAspect.label} at a NEW 3D angle & Freeze"
                     LiveCalibMode.CHECKERBOARD -> "View ${checkerViews.size + 1}: Aim at tilted checkerboard (screen/paper) & Freeze"
@@ -981,9 +830,7 @@ private fun LiveCalibrationCameraLab(
                             vm.activeJob = vm.viewModelScope.launch {
                                 try {
                                     val (gray, feats) = withContext(Dispatchers.Default) {
-                                        val px = IntArray(rotW * rotH)
-                                        bmp.getPixels(px, 0, rotW, 0, 0, rotW, rotH)
-                                        val g = GrayImage.fromArgbPixels(px, rotW, rotH)
+                                        val g = bmp.toGrayImage()
                                         val f = ImageFeatures.detectShiTomasiCorners(g, maxCorners = 200, minDistance = 10)
                                         g to f
                                     }
@@ -1021,9 +868,7 @@ private fun LiveCalibrationCameraLab(
                             vm.activeJob = vm.viewModelScope.launch {
                                 try {
                                     val (ransac, matchCount) = withContext(Dispatchers.Default) {
-                                        val px = IntArray(rotW * rotH)
-                                        bmp.getPixels(px, 0, rotW, 0, 0, rotW, rotH)
-                                        val gB = GrayImage.fromArgbPixels(px, rotW, rotH)
+                                        val gB = bmp.toGrayImage()
                                         val ptsB = ImageFeatures.detectShiTomasiCorners(gB, maxCorners = 200, minDistance = 10)
                                         val matches = ImageFeatures.matchFeaturesZncc(aGray, aFeats, gB, ptsB, maxDispPx = 110.0)
                                         val r = ImageFeatures.estimateHomographyRansac(matches, inlierThreshPx = 2.8)
@@ -1078,70 +923,17 @@ private fun LiveCalibrationCameraLab(
             }
         } else {
             // FROZEN FRAME CORNER TAGGING (Any Plane or Guided Checkerboard)
-            val latestDragCorners by rememberUpdatedState(dragCorners)
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(3f / 4f)
-                    .clip(RoundedCornerShape(16.dp))
-                    .border(1.dp, LabColors.Border, RoundedCornerShape(16.dp))
-                    .pointerInput(Unit) {
-                        detectDragGestures(
-                            onDragStart = { start ->
-                                var best = -1
-                                var bestD = 125f
-                                latestDragCorners.forEachIndexed { idx, c ->
-                                    val d = hypot((c.x * size.width).toFloat() - start.x, (c.y * size.height).toFloat() - start.y)
-                                    if (d < bestD) { bestD = d; best = idx }
-                                }
-                                activeHandle = best
-                            },
-                            onDragEnd = { activeHandle = -1 },
-                            onDragCancel = { activeHandle = -1 },
-                            onDrag = { change, drag ->
-                                val i = activeHandle
-                                if (i in 0..3 && size.width > 0 && size.height > 0) {
-                                    change.consume()
-                                    val curList = latestDragCorners
-                                    val cur = curList[i]
-                                    val updated = curList.toMutableList()
-                                    updated[i] = Vec2(
-                                        (cur.x + drag.x / size.width).coerceIn(0.03, 0.97),
-                                        (cur.y + drag.y / size.height).coerceIn(0.03, 0.97)
-                                    )
-                                    dragCorners = updated
-                                }
-                            }
-                        )
-                    }
-            ) {
-                frozenImageBitmap?.let { imgBmp ->
-                    Image(
-                        bitmap = imgBmp,
-                        contentDescription = "Frozen calibration frame",
-                        contentScale = ContentScale.FillBounds,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val sx = size.width / captureW.toFloat()
-                    val sy = size.height / captureH.toFloat()
-
-                    // Outer quad lines
-                    for (i in 0 until 4) {
-                        val a = dragCorners[i]
-                        val b = dragCorners[(i + 1) % 4]
-                        drawLine(
-                            color = LabColors.Accent,
-                            start = Offset((a.x * size.width).toFloat(), (a.y * size.height).toFloat()),
-                            end = Offset((b.x * size.width).toFloat(), (b.y * size.height).toFloat()),
-                            strokeWidth = 2.6f
-                        )
-                    }
-
-                    // In Guided Checkerboard mode, show predicted homography grid & sub-pixel snapped green crosshairs!
+            DraggableQuadOverlay(
+                imageBitmap = frozenImageBitmap,
+                corners = dragCorners,
+                onCornersChange = { dragCorners = it },
+                activeHandle = activeHandle,
+                onActiveHandleChange = { activeHandle = it },
+                contentDescription = "Frozen calibration frame",
+                extraCanvasDraw = {
                     if (mode == LiveCalibMode.CHECKERBOARD) {
+                        val sx = size.width / captureW.toFloat()
+                        val sy = size.height / captureH.toFloat()
                         snappedCorners?.forEach { c ->
                             val po = Offset((c.predictedPx.x * sx).toFloat(), (c.predictedPx.y * sy).toFloat())
                             val ro = Offset((c.refinedPx.x * sx).toFloat(), (c.refinedPx.y * sy).toFloat())
@@ -1150,33 +942,26 @@ private fun LiveCalibrationCameraLab(
                             drawCircle(LabColors.Success, radius = 5.5f, center = ro, style = Stroke(2.2f))
                         }
                     }
-
-                    // 4 Draggable Outer Handles
-                    dragCorners.forEachIndexed { idx, c ->
-                        val o = Offset((c.x * size.width).toFloat(), (c.y * size.height).toFloat())
-                        val dragging = idx == activeHandle
-                        drawCircle(if (dragging) LabColors.Accent else LabColors.Accel, radius = if (dragging) 22f else 15f, center = o, style = Stroke(3.5f))
-                        drawCircle(LabColors.Background.copy(alpha = 0.7f), radius = 5f, center = o)
-                    }
+                },
+                overlayContent = {
+                    Text(
+                        text = if (mode == LiveCalibMode.ANY_PLANE) {
+                            "Drag 4 yellow handles to the ${planeAspect.label} corners"
+                        } else if (isSnapping) {
+                            "Snapping ${checkerGrid.cols * checkerGrid.rows} sub-pixel saddle corners..."
+                        } else {
+                            "Align 4 handles to outermost INNER corners • Green = snapped sub-px"
+                        },
+                        color = LabColors.TextPrimary,
+                        fontSize = 10.5.sp,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(10.dp)
+                            .background(LabColors.Background.copy(alpha = 0.82f), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
                 }
-
-                Text(
-                    text = if (mode == LiveCalibMode.ANY_PLANE) {
-                        "Drag 4 yellow handles to the ${planeAspect.label} corners"
-                    } else if (isSnapping) {
-                        "Snapping ${checkerGrid.cols * checkerGrid.rows} sub-pixel saddle corners..."
-                    } else {
-                        "Align 4 handles to outermost INNER corners • Green = snapped sub-px"
-                    },
-                    color = LabColors.TextPrimary,
-                    fontSize = 10.5.sp,
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(10.dp)
-                        .background(LabColors.Background.copy(alpha = 0.82f), RoundedCornerShape(8.dp))
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                )
-            }
+            )
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
@@ -1359,6 +1144,8 @@ private fun LiveCalibrationCameraLab(
                 }
             }
         }
+            }
+        }
         Spacer(modifier = Modifier.height(14.dp))
     }
 }
@@ -1472,29 +1259,6 @@ private fun ComparisonValueRow(c0: String, c1: String, c2: String, c3: String, h
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1.0f)
-        )
-    }
-}
-
-@Composable
-private fun LabeledSlider8(
-    label: String,
-    valueLabel: String,
-    value: Float,
-    range: ClosedFloatingPointRange<Float>,
-    color: Color,
-    onValueChange: (Float) -> Unit
-) {
-    Column {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(label, color = LabColors.TextSecondary, fontSize = 11.sp)
-            Text(valueLabel, color = color, fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
-        }
-        Slider(
-            value = value,
-            onValueChange = onValueChange,
-            valueRange = range,
-            colors = SliderDefaults.colors(thumbColor = color, activeTrackColor = color)
         )
     }
 }

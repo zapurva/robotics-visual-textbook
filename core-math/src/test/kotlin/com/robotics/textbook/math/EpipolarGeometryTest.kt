@@ -250,4 +250,50 @@ class EpipolarGeometryTest {
         assertNotNull(fRes)
         assertTrue("Coplanar scene must flag 8-point degeneracy (cond=${fRes!!.conditionNumber})", fRes.isDegenerate)
     }
+
+    @Test
+    fun optimalHzTriangulationSatisfiesEpipolarConstraintAndBeatsDltUnderNoise() {
+        val truePose21 = SE3(SO3.exp(Vec3(0.08, -0.24, 0.04)), Vec3(-0.85, 0.14, 0.22))
+        val e = EpipolarGeometry.essentialFromPose(truePose21)
+        val f = EpipolarGeometry.fundamentalFromEssential(e, testK)
+
+        val rng = java.util.Random(42L)
+        val scene = EpipolarGeometry.generateMultiDepthScene()
+        var sumSqHz = 0.0
+        var sumSqDlt = 0.0
+        var tested = 0
+
+        for (pw in scene) {
+            val u1True = testK.projectIdeal(pw) ?: continue
+            val u2True = testK.projectWorld(pw, truePose21) ?: continue
+            // Add asymmetric 2.5 px noise to both views
+            val u1Noisy = u1True + Vec2(rng.nextGaussian() * 2.5, rng.nextGaussian() * 2.5)
+            val u2Noisy = u2True + Vec2(rng.nextGaussian() * 2.5, rng.nextGaussian() * 2.5)
+
+            // Corrected pixels must satisfy u2_hat^T F u1_hat = 0 to machine precision
+            val corr = EpipolarGeometry.findOptimalEpipolarPixelsHZ(u1Noisy, u2Noisy, f)
+            assertNotNull(corr)
+            val (c1, c2) = corr!!
+            val epipolarResidual = abs(Vec3(c2.x, c2.y, 1.0) dot (f * Vec3(c1.x, c1.y, 1.0)))
+            assertTrue("Corrected pixels must satisfy epipolar constraint (got $epipolarResidual)", epipolarResidual < 1e-8)
+
+            val triDlt = EpipolarGeometry.triangulatePointDlt(u1Noisy, u2Noisy, truePose21, testK)!!
+            val triHz = EpipolarGeometry.triangulateOptimalHZ(u1Noisy, u2Noisy, truePose21, testK)!!
+
+            val r1Dlt = (testK.projectIdeal(triDlt.pointCam1)!! - u1Noisy).normSq()
+            val r2Dlt = (testK.projectWorld(triDlt.pointCam1, truePose21)!! - u2Noisy).normSq()
+            val r1Hz = (testK.projectIdeal(triHz.pointCam1)!! - u1Noisy).normSq()
+            val r2Hz = (testK.projectWorld(triHz.pointCam1, truePose21)!! - u2Noisy).normSq()
+
+            assertTrue(
+                "H&Z optimal triangulation squared error (${r1Hz + r2Hz}) must be <= DLT (${r1Dlt + r2Dlt})",
+                r1Hz + r2Hz <= r1Dlt + r2Dlt + 1e-6
+            )
+            sumSqHz += r1Hz + r2Hz
+            sumSqDlt += r1Dlt + r2Dlt
+            tested++
+        }
+        assertTrue(tested > 20)
+        assertTrue("Aggregate H&Z error ($sumSqHz) should be <= DLT ($sumSqDlt)", sumSqHz <= sumSqDlt)
+    }
 }

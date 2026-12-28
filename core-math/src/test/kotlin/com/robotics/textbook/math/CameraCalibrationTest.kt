@@ -494,4 +494,84 @@ class CameraCalibrationTest {
             CameraCalibration.solvePureRotationFocal(rollHs, 600, 800)
         )
     }
+
+    @Test
+    fun zhangClosedFormRadialInitAndTangentialLmRecoverFullDistortion() {
+        val board = CameraCalibration.generateCheckerboardPlane(7, 5, 1.0)
+        val trueK = CameraIntrinsics(fx = 760.0, fy = 755.0, cx = 315.0, cy = 245.0, width = 640, height = 480)
+        val trueDist = DistortionCoeffs(k1 = -0.22, k2 = 0.06, p1 = 0.0045, p2 = -0.0038)
+
+        val cfgs = listOf(
+            listOf(28.0, 14.0, 6.0, 0.0, 0.0, 10.8),
+            listOf(-26.0, 22.0, -9.0, 0.5, -0.4, 11.4),
+            listOf(18.0, -28.0, 14.0, -0.4, 0.5, 10.6),
+            listOf(-22.0, -20.0, -12.0, 0.3, 0.3, 11.8),
+            listOf(12.0, 30.0, -10.0, -0.3, -0.3, 11.0),
+            listOf(-15.0, 26.0, 18.0, 0.2, -0.2, 11.2)
+        )
+        val synthetic = cfgs.map { c ->
+            CameraCalibration.buildSyntheticView(
+                planePoints = board,
+                intrinsics = trueK,
+                distortion = trueDist,
+                yawDeg = c[0], pitchDeg = c[1], rollDeg = c[2],
+                translation = Vec3(c[3], c[4], c[5]),
+                noiseStdPx = 0.0
+            )!!
+        }
+        val views = synthetic.map { it.first }
+        val truePoses = synthetic.map { it.second }
+
+        // Zhang §3.3 closed-form radial distortion estimator is exact when p1 = p2 = 0
+        val pureRadialDist = DistortionCoeffs(k1 = trueDist.k1, k2 = trueDist.k2)
+        val pureRadialViews = cfgs.map { c ->
+            CameraCalibration.buildSyntheticView(
+                planePoints = board,
+                intrinsics = trueK,
+                distortion = pureRadialDist,
+                yawDeg = c[0], pitchDeg = c[1], rollDeg = c[2],
+                translation = Vec3(c[3], c[4], c[5]),
+                noiseStdPx = 0.0
+            )!!.first
+        }
+        val estPureRad = CameraCalibration.estimateRadialDistortionClosedForm(pureRadialViews, trueK, truePoses)
+        assertEquals(pureRadialDist.k1, estPureRad.k1, 1e-10)
+        assertEquals(pureRadialDist.k2, estPureRad.k2, 1e-10)
+
+        // Even with unmodeled tangential distortion present, Zhang §3.3 warm-start strictly reduces initial RMS
+        val estRadWarm = CameraCalibration.estimateRadialDistortionClosedForm(views, trueK, truePoses)
+        val rmsZero = CameraCalibration.computeRmsReprojectionError(views, trueK, DistortionCoeffs.ZERO, truePoses)
+        val rmsWarm = CameraCalibration.computeRmsReprojectionError(views, trueK, estRadWarm, truePoses)
+        assertTrue("Closed-form radial warm-start must reduce RMS ($rmsWarm < $rmsZero)", rmsWarm < rmsZero * 0.25)
+
+        // Full Zhang + Nielsen-LM with tangential refinement recovers (K, k1, k2, p1, p2) cleanly
+        val zhang = CameraCalibration.solveZhangClosedForm(views, 640, 480, zeroSkew = true)!!
+        val lm = CameraCalibration.refineLevenbergMarquardt(
+            views = views,
+            initialIntrinsics = zhang.intrinsics,
+            initialPoses = zhang.poses,
+            refineDistortion = true,
+            refineTangential = true,
+            maxIterations = 40
+        )
+        assertTrue("Tangential LM RMS must converge near zero (got ${lm.finalRmsPx})", lm.finalRmsPx < 1e-3)
+        assertEquals(trueK.fx, lm.intrinsics.fx, 0.1)
+        assertEquals(trueK.fy, lm.intrinsics.fy, 0.1)
+        assertEquals(trueDist.k1, lm.distortion.k1, 1e-3)
+        assertEquals(trueDist.k2, lm.distortion.k2, 2e-3)
+        assertEquals(trueDist.p1, lm.distortion.p1, 5e-4)
+        assertEquals(trueDist.p2, lm.distortion.p2, 5e-4)
+    }
+
+    @Test
+    fun quadOrientationFilterRejectsBowtieAndReflection() {
+        val square = listOf(Vec2(0.0, 0.0), Vec2(10.0, 0.0), Vec2(10.0, 10.0), Vec2(0.0, 10.0))
+        val perspective = listOf(Vec2(1.0, 1.0), Vec2(9.0, 2.0), Vec2(11.0, 9.5), Vec2(-0.5, 10.5))
+        val bowtie = listOf(Vec2(0.0, 0.0), Vec2(10.0, 0.0), Vec2(0.0, 10.0), Vec2(10.0, 10.0))
+        val reflected = listOf(Vec2(10.0, 0.0), Vec2(0.0, 0.0), Vec2(0.0, 10.0), Vec2(10.0, 10.0))
+
+        assertTrue(ImageFeatures.preservesQuadOrientation(square, perspective))
+        org.junit.Assert.assertFalse(ImageFeatures.preservesQuadOrientation(square, bowtie))
+        org.junit.Assert.assertFalse(ImageFeatures.preservesQuadOrientation(square, reflected))
+    }
 }
