@@ -546,11 +546,11 @@ private fun VirtualCalibrationRigSandbox(resetTrigger: Int) {
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Text("Ground-Truth Lens & Next Board Pose", color = LabColors.Accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            LabSlider("Focal Length f", "${fmt("%.0f", focalMm)} mm", focalMm, 18f..50f, LabColors.Accent) { focalMm = it }
-            LabSlider("Barrel/Pincushion k₁", fmt("%+.2f", trueK1), trueK1, -0.35f..0.20f, LabColors.Accel) { trueK1 = it }
-            LabSlider("Corner Noise σ", "${fmt("%.2f", noiseStdPx)} px", noiseStdPx, 0f..1.2f, LabColors.Gyro) { noiseStdPx = it }
-            LabSlider("Next Board Yaw", "${fmt("%+.0f", yawDeg)}°", yawDeg, -40f..40f, LabColors.Success) { yawDeg = it }
-            LabSlider("Next Board Pitch", "${fmt("%+.0f", pitchDeg)}°", pitchDeg, -40f..40f, LabColors.Success) { pitchDeg = it }
+            LabSlider("Focal Length f", "${fmt("%.0f", focalMm)} mm", focalMm, 18f..50f, LabColors.Accent, onValueChange = { focalMm = it })
+            LabSlider("Barrel/Pincushion k₁", fmt("%+.2f", trueK1), trueK1, -0.35f..0.20f, LabColors.Accel, onValueChange = { trueK1 = it })
+            LabSlider("Corner Noise σ", "${fmt("%.2f", noiseStdPx)} px", noiseStdPx, 0f..1.2f, LabColors.Gyro, onValueChange = { noiseStdPx = it })
+            LabSlider("Next Board Yaw", "${fmt("%+.0f", yawDeg)}°", yawDeg, -40f..40f, LabColors.Success, onValueChange = { yawDeg = it })
+            LabSlider("Next Board Pitch", "${fmt("%+.0f", pitchDeg)}°", pitchDeg, -40f..40f, LabColors.Success, onValueChange = { pitchDeg = it })
 
             OutlinedButton(
                 onClick = { capturedViews = emptyList() },

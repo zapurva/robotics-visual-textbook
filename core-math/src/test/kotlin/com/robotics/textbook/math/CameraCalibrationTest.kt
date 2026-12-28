@@ -522,10 +522,27 @@ class CameraCalibrationTest {
         val views = synthetic.map { it.first }
         val truePoses = synthetic.map { it.second }
 
-        // Zhang §3.3 closed-form radial distortion estimator given K and poses
-        val estRad = CameraCalibration.estimateRadialDistortionClosedForm(views, trueK, truePoses)
-        assertEquals(trueDist.k1, estRad.k1, 0.02)
-        assertEquals(trueDist.k2, estRad.k2, 0.05)
+        // Zhang §3.3 closed-form radial distortion estimator is exact when p1 = p2 = 0
+        val pureRadialDist = DistortionCoeffs(k1 = trueDist.k1, k2 = trueDist.k2)
+        val pureRadialViews = cfgs.map { c ->
+            CameraCalibration.buildSyntheticView(
+                planePoints = board,
+                intrinsics = trueK,
+                distortion = pureRadialDist,
+                yawDeg = c[0], pitchDeg = c[1], rollDeg = c[2],
+                translation = Vec3(c[3], c[4], c[5]),
+                noiseStdPx = 0.0
+            )!!.first
+        }
+        val estPureRad = CameraCalibration.estimateRadialDistortionClosedForm(pureRadialViews, trueK, truePoses)
+        assertEquals(pureRadialDist.k1, estPureRad.k1, 1e-10)
+        assertEquals(pureRadialDist.k2, estPureRad.k2, 1e-10)
+
+        // Even with unmodeled tangential distortion present, Zhang §3.3 warm-start strictly reduces initial RMS
+        val estRadWarm = CameraCalibration.estimateRadialDistortionClosedForm(views, trueK, truePoses)
+        val rmsZero = CameraCalibration.computeRmsReprojectionError(views, trueK, DistortionCoeffs.ZERO, truePoses)
+        val rmsWarm = CameraCalibration.computeRmsReprojectionError(views, trueK, estRadWarm, truePoses)
+        assertTrue("Closed-form radial warm-start must reduce RMS ($rmsWarm < $rmsZero)", rmsWarm < rmsZero * 0.25)
 
         // Full Zhang + Nielsen-LM with tangential refinement recovers (K, k1, k2, p1, p2) cleanly
         val zhang = CameraCalibration.solveZhangClosedForm(views, 640, 480, zeroSkew = true)!!
