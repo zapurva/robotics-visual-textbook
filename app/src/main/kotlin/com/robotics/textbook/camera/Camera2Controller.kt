@@ -46,6 +46,14 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.PI
 import kotlin.math.abs
 
+/** Converts Android [Surface] rotation constants (`ROTATION_0..270`) into degrees CCW (`0, 90, 180, 270`). */
+fun displayRotationToDegrees(surfaceRotation: Int): Int = when (surfaceRotation) {
+    Surface.ROTATION_90 -> 90
+    Surface.ROTATION_180 -> 180
+    Surface.ROTATION_270 -> 270
+    else -> 0
+}
+
 /** Static optical & hardware capabilities queried from Android Camera2 characteristics. */
 data class CameraHardwareProfile(
     val cameraId: String = "0",
@@ -69,15 +77,29 @@ data class CameraHardwareProfile(
     val yuvSize: Size = Size(640, 480)
 ) {
     /**
-     * Maps the full-sensor intrinsics K into a portrait display canvas of dimensions (viewW, viewH),
-     * handling all 4 [sensorOrientationDeg] mount angles (0, 90, 180, 270) and uniform center-crop
-     * scaling (matching [centerCropTransformMatrix] with zero anamorphic stretch).
+     * Effective clockwise rotation (0, 90, 180, 270 deg) from raw sensor coordinates into the
+     * current upright display orientation given [displayRotationDeg] (0, 90, 180, 270 deg CCW).
      */
-    fun intrinsicsForDisplay(viewW: Int, viewH: Int): CameraIntrinsics {
+    fun effectiveDisplayOrientationDeg(displayRotationDeg: Int = 0): Int {
+        val raw = if (isFrontFacing) {
+            sensorOrientationDeg + displayRotationDeg
+        } else {
+            sensorOrientationDeg - displayRotationDeg
+        }
+        return ((raw % 360) + 360) % 360
+    }
+
+    /**
+     * Maps the full-sensor intrinsics K into a display canvas of dimensions (viewW, viewH),
+     * handling all 4 [sensorOrientationDeg] mount angles and all 4 [displayRotationDeg] screen
+     * rotations (for portrait phones as well as tablets/unfolded foldables) with uniform
+     * center-crop scaling matching [centerCropTransformMatrix].
+     */
+    fun intrinsicsForDisplay(viewW: Int, viewH: Int, displayRotationDeg: Int = 0): CameraIntrinsics {
         if (viewW <= 0 || viewH <= 0) return intrinsicsFullArray
         val wArr = pixelArrayWidth.toDouble().coerceAtLeast(1.0)
         val hArr = pixelArrayHeight.toDouble().coerceAtLeast(1.0)
-        val orient = ((sensorOrientationDeg % 360) + 360) % 360
+        val orient = effectiveDisplayOrientationDeg(displayRotationDeg)
 
         val srcW: Double
         val srcH: Double
@@ -123,31 +145,46 @@ data class CameraHardwareProfile(
     }
 
     /**
-     * Computes a [TextureView] transform matrix that cancels anamorphic stretching and applies
+     * Computes a [TextureView] transform matrix that cancels anamorphic stretching, compensates
+     * for [displayRotationDeg] (0, 90, 180, 270 deg CCW on tablets/foldables), and applies
      * uniform center-crop matching [intrinsicsForDisplay].
      */
-    fun centerCropTransformMatrix(viewW: Int, viewH: Int): Matrix {
+    fun centerCropTransformMatrix(viewW: Int, viewH: Int, displayRotationDeg: Int = 0): Matrix {
         val matrix = Matrix()
         if (viewW <= 0 || viewH <= 0) return matrix
-        val orient = ((sensorOrientationDeg % 360) + 360) % 360
-        val rotated = orient == 90 || orient == 270
-        val bufW = (if (rotated) previewSize.height else previewSize.width).toFloat().coerceAtLeast(1f)
-        val bufH = (if (rotated) previewSize.width else previewSize.height).toFloat().coerceAtLeast(1f)
-        val scale = maxOf(viewW / bufW, viewH / bufH)
-        val sx = (bufW * scale) / viewW
-        val sy = (bufH * scale) / viewH
-        matrix.setScale(sx, sy, viewW * 0.5f, viewH * 0.5f)
+        val sensorOrient = ((sensorOrientationDeg % 360) + 360) % 360
+        val dispRot = ((displayRotationDeg % 360) + 360) % 360
+        // SurfaceFlinger delivers the texture upright for natural orientation (ROTATION_0)
+        val naturalRotated = sensorOrient == 90 || sensorOrient == 270
+        val natW = (if (naturalRotated) previewSize.height else previewSize.width).toFloat().coerceAtLeast(1f)
+        val natH = (if (naturalRotated) previewSize.width else previewSize.height).toFloat().coerceAtLeast(1f)
+
+        val dispRotated = dispRot == 90 || dispRot == 270
+        val dispW = if (dispRotated) natH else natW
+        val dispH = if (dispRotated) natW else natH
+        val scale = maxOf(viewW / dispW, viewH / dispH)
+        val cx = viewW * 0.5f
+        val cy = viewH * 0.5f
+
+        if (dispRot == 0) {
+            matrix.setScale((natW * scale) / viewW, (natH * scale) / viewH, cx, cy)
+        } else {
+            // Undo TextureView stretch to native aspect -> counter-rotate display -> uniform center-crop
+            matrix.setScale(natW / viewW, natH / viewH, cx, cy)
+            matrix.postRotate(-dispRot.toFloat(), cx, cy)
+            matrix.postScale(scale, scale, cx, cy)
+        }
         return matrix
     }
 
     /**
      * Rotates Brown-Conrady tangential distortion (p1, p2) from landscape sensor coordinates into
-     * portrait display coordinates for all 4 [sensorOrientationDeg] mount angles.
+     * display coordinates for all 4 [sensorOrientationDeg] mount angles and [displayRotationDeg].
      * Radial coefficients (k1, k2, k3) are rotation-invariant.
      */
-    fun distortionForDisplay(): DistortionCoeffs {
+    fun distortionForDisplay(displayRotationDeg: Int = 0): DistortionCoeffs {
         val d = factoryDistortion
-        val orient = ((sensorOrientationDeg % 360) + 360) % 360
+        val orient = effectiveDisplayOrientationDeg(displayRotationDeg)
         val (p1Rot, p2Rot) = when (orient) {
             90 -> d.p2 to -d.p1
             180 -> -d.p1 to -d.p2
@@ -158,27 +195,34 @@ data class CameraHardwareProfile(
     }
 
     /**
-     * Nominal rotation R_{C_disp, B} mapping Android IMU body vectors into the upright portrait
-     * camera display frame (+X right, +Y down, +Z optical axis out of lens).
+     * Nominal rotation R_{C_disp, B} mapping Android IMU body vectors (fixed to natural orientation)
+     * into the upright camera display frame (+X right, +Y down, +Z optical axis out of lens),
+     * accounting for [displayRotationDeg] (0, 90, 180, 270 deg CCW).
      */
-    fun displayCameraFromImuRotation(): SO3 = if (isFrontFacing) {
-        // Front camera looks along +Z_B; unmirrored optical frame has +X_C = -X_B, +Y_C = -Y_B, +Z_C = +Z_B
-        SO3(
-            Mat3(
-                -1.0, 0.0, 0.0,
-                0.0, -1.0, 0.0,
-                0.0, 0.0, 1.0
+    fun displayCameraFromImuRotation(displayRotationDeg: Int = 0): SO3 {
+        val basePortrait = if (isFrontFacing) {
+            // Front camera looks along +Z_B; unmirrored optical frame has +X_C = -X_B, +Y_C = -Y_B, +Z_C = +Z_B
+            SO3(
+                Mat3(
+                    -1.0, 0.0, 0.0,
+                    0.0, -1.0, 0.0,
+                    0.0, 0.0, 1.0
+                )
             )
-        )
-    } else {
-        // Back camera looks along -Z_B; upright portrait has +X_C = +X_B, +Y_C = -Y_B, +Z_C = -Z_B
-        SO3(
-            Mat3(
-                1.0, 0.0, 0.0,
-                0.0, -1.0, 0.0,
-                0.0, 0.0, -1.0
+        } else {
+            // Back camera looks along -Z_B; upright portrait has +X_C = +X_B, +Y_C = -Y_B, +Z_C = -Z_B
+            SO3(
+                Mat3(
+                    1.0, 0.0, 0.0,
+                    0.0, -1.0, 0.0,
+                    0.0, 0.0, -1.0
+                )
             )
-        )
+        }
+        val dispRot = ((displayRotationDeg % 360) + 360) % 360
+        if (dispRot == 0) return basePortrait
+        val rotZ = (if (isFrontFacing) dispRot else -dispRot) * PI / 180.0
+        return (SO3.exp(Vec3(0.0, 0.0, rotZ)) * basePortrait).reorthogonalize()
     }
 
     /**
@@ -187,7 +231,7 @@ data class CameraHardwareProfile(
      */
     fun rawSensorFromImuRotation(): SO3 {
         val orientRad = -(((sensorOrientationDeg % 360) + 360) % 360) * PI / 180.0
-        return SO3.exp(Vec3(0.0, 0.0, orientRad)) * displayCameraFromImuRotation()
+        return (SO3.exp(Vec3(0.0, 0.0, orientRad)) * displayCameraFromImuRotation(0)).reorthogonalize()
     }
 }
 
@@ -244,6 +288,7 @@ class Camera2Controller(context: Context) {
     private data class PendingYuvRequest(
         val targetW: Int,
         val targetH: Int,
+        val displayRotationDeg: Int,
         val deferred: CompletableDeferred<TimestampedGrayFrame?>
     )
     private val pendingYuvRequest = AtomicReference<PendingYuvRequest?>(null)
@@ -432,11 +477,12 @@ class Camera2Controller(context: Context) {
     suspend fun captureTimestampedGrayFrame(
         targetW: Int,
         targetH: Int,
-        timeoutMs: Long = 1000L
+        timeoutMs: Long = 1000L,
+        displayRotationDeg: Int = 0
     ): TimestampedGrayFrame? {
         if (synchronized(lifecycleLock) { yuvImageReader == null }) return null
         val deferred = CompletableDeferred<TimestampedGrayFrame?>()
-        val req = PendingYuvRequest(targetW, targetH, deferred)
+        val req = PendingYuvRequest(targetW, targetH, displayRotationDeg, deferred)
         pendingYuvRequest.getAndSet(req)?.deferred?.complete(null)
         return withTimeoutOrNull(timeoutMs) {
             deferred.await()
@@ -514,7 +560,7 @@ class Camera2Controller(context: Context) {
                             val sysNs = SystemClock.elapsedRealtimeNanos()
                             val gray = yuvImageToPortraitGray(
                                 image = image,
-                                sensorOrientationDeg = activeProfile.sensorOrientationDeg,
+                                sensorOrientationDeg = activeProfile.effectiveDisplayOrientationDeg(req.displayRotationDeg),
                                 targetW = req.targetW,
                                 targetH = req.targetH
                             )
