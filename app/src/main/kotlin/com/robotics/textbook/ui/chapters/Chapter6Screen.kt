@@ -1,7 +1,5 @@
 package com.robotics.textbook.ui.chapters
 
-import android.graphics.SurfaceTexture
-import android.view.TextureView
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -11,14 +9,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -26,13 +21,10 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -43,27 +35,19 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.robotics.textbook.camera.Camera2Controller
-import com.robotics.textbook.camera.CameraPermissionPromptCard
 import com.robotics.textbook.camera.CameraPermissionState
 import com.robotics.textbook.camera.rememberCameraPermissionState
 import com.robotics.textbook.gl.GlSceneRenderer
@@ -77,9 +61,17 @@ import com.robotics.textbook.math.SE3
 import com.robotics.textbook.math.SO3
 import com.robotics.textbook.math.Vec2
 import com.robotics.textbook.math.Vec3
+import com.robotics.textbook.ui.components.Camera2PreviewSurface
+import com.robotics.textbook.ui.components.CameraPermissionGate
 import com.robotics.textbook.ui.components.ChapterLabShell
+import com.robotics.textbook.ui.components.LabSegmentedControl
+import com.robotics.textbook.ui.components.LabSlider
 import com.robotics.textbook.ui.components.LatexFormulaCard
+import com.robotics.textbook.ui.components.MetricReadoutItem
+import com.robotics.textbook.ui.components.MetricReadoutRow
 import com.robotics.textbook.ui.components.ViewportOverlayContainer
+import com.robotics.textbook.ui.components.addCameraFrustum
+import com.robotics.textbook.ui.components.rememberDisplayRotationDegrees
 import com.robotics.textbook.ui.theme.LabColors
 import com.robotics.textbook.ui.theme.LabIcons
 import com.robotics.textbook.ui.theme.fmt
@@ -227,10 +219,6 @@ private fun PinholeSandboxView(
             val camPosW = Vec3(-1.35, -0.25, 0.20)
             val targetW = Vec3(0.65, 0.0, 0.0)
             val tWc = SE3.lookAtCameraToWorld(camPosW, targetW)
-            val corners = k.frustumCornersWorld(tWc, depth = 0.95)
-            // Build closed pyramid trails
-            val rectLoop = listOf(corners[0], corners[1], corners[2], corners[3], corners[0])
-            val rays = corners.map { c -> listOf(camPosW, c) }
 
             // 3D wireframe cube at targetW (side 0.55)
             val s = 0.275
@@ -259,8 +247,7 @@ private fun PinholeSandboxView(
                     SceneVector(tWc.rotation * Vec3(0.0, 0.45, 0.0), 0.13f, 0.77f, 0.37f, inBodyFrame = false, origin = camPosW)
                 ),
                 trails = buildList {
-                    add(SceneTrail(rectLoop, 0.13f, 0.83f, 0.93f, breakJumpThreshold = 10.0, fadeAlongTrail = false))
-                    rays.forEach { add(SceneTrail(it, 0.22f, 0.74f, 0.97f, breakJumpThreshold = 10.0, fadeAlongTrail = false)) }
+                    addCameraFrustum(k, tWc, depth = 0.95, r = 0.22f, g = 0.74f, b = 0.97f)
                     cubeLoops.forEach { add(SceneTrail(it, 0.98f, 0.75f, 0.14f, breakJumpThreshold = 10.0, fadeAlongTrail = false)) }
                 }
             )
@@ -279,36 +266,12 @@ private fun PinholeSandboxView(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         // Mode switcher: 2D Distortion Grid | 3D SE(3) Frustum (pinned)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(LabColors.Surface)
-                .border(1.dp, LabColors.Border, RoundedCornerShape(10.dp))
-                .padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            SandboxViewMode.entries.forEach { m ->
-                val selected = mode == m
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .defaultMinSize(minHeight = 44.dp)
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(if (selected) LabColors.Accent else Color.Transparent)
-                        .selectable(selected = selected, role = Role.Tab, onClick = { onModeChange(m) })
-                        .padding(vertical = 8.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = m.label,
-                        color = if (selected) LabColors.Background else LabColors.TextSecondary,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            }
-        }
+        LabSegmentedControl(
+            options = SandboxViewMode.entries,
+            selected = mode,
+            labelOf = { it.label },
+            onSelect = onModeChange
+        )
 
         // Main Visual Viewport pinned outside verticalScroll so OpenGL SurfaceView never clips or conflicts with scroll
         ViewportOverlayContainer(height = 265.dp) {
@@ -357,39 +320,39 @@ private fun PinholeSandboxView(
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    MetricTag("fx", "${fmt("%.0f", k.fx)} px", LabColors.Accent)
-                    MetricTag("H-FOV", "${fmt("%.1f", k.hfovDeg())}°", LabColors.Gyro)
-                    MetricTag("Corner Err", "${fmt("%.1f", cornerErrPx)} px", if (cornerErrPx > 15.0) LabColors.DangerText else LabColors.Accel)
+                MetricReadoutRow {
+                    MetricReadoutItem("fx", "${fmt("%.0f", k.fx)} px", LabColors.Accent, valueFontSize = 13.sp)
+                    MetricReadoutItem("H-FOV", "${fmt("%.1f", k.hfovDeg())}°", LabColors.Gyro, valueFontSize = 13.sp)
+                    MetricReadoutItem("Corner Err", "${fmt("%.1f", cornerErrPx)} px", if (cornerErrPx > 15.0) LabColors.DangerText else LabColors.Accel, valueFontSize = 13.sp)
                 }
 
-                ParamSlider(
+                LabSlider(
                     label = "Focal Length f (36×27 mm)",
-                    valueText = "${fmt("%.0f", focalMm)} mm",
+                    valueLabel = "${fmt("%.0f", focalMm)} mm",
                     value = focalMm,
                     range = 14f..85f,
                     color = LabColors.Accent,
                     onValueChange = onFocalChange
                 )
-                ParamSlider(
+                LabSlider(
                     label = "Radial Distortion k₁",
-                    valueText = fmt("%+.2f (%s)", k1, when { k1 < -0.02f -> "Barrel"; k1 > 0.02f -> "Pincushion"; else -> "Ideal" }),
+                    valueLabel = fmt("%+.2f (%s)", k1, when { k1 < -0.02f -> "Barrel"; k1 > 0.02f -> "Pincushion"; else -> "Ideal" }),
                     value = k1,
                     range = -0.45f..0.45f,
                     color = LabColors.Accel,
                     onValueChange = onK1Change
                 )
-                ParamSlider(
+                LabSlider(
                     label = "Tangential Distortion p₁",
-                    valueText = fmt("%+.3f", p1),
+                    valueLabel = fmt("%+.3f", p1),
                     value = p1,
                     range = -0.06f..0.06f,
                     color = LabColors.Mag,
                     onValueChange = onP1Change
                 )
-                ParamSlider(
+                LabSlider(
                     label = "Principal Point Shift Δcx (OIS)",
-                    valueText = fmt("%+.0f px", cxShiftFrac * k.width),
+                    valueLabel = fmt("%+.0f px", cxShiftFrac * k.width),
                     value = cxShiftFrac,
                     range = -0.15f..0.15f,
                     color = LabColors.Gyro,
@@ -508,8 +471,7 @@ private fun LiveCamera2LabView(
     onFocusDioptersChange: (Float) -> Unit,
     onOisChange: (Boolean) -> Unit
 ) {
-    val hasPermission = permissionState.hasPermission
-    val lifecycleOwner = LocalLifecycleOwner.current
+    val displayRotationDeg = rememberDisplayRotationDegrees()
     LaunchedEffect(controller) {
         controller.ensureProfileLoaded()
     }
@@ -518,31 +480,11 @@ private fun LiveCamera2LabView(
 
     var previewBoxSize by remember { mutableStateOf(IntSize.Zero) }
     var tapPx by remember { mutableStateOf<Vec2?>(null) }
-    var surfaceTexRef by remember { mutableStateOf<SurfaceTexture?>(null) }
 
-    // Ensure camera stops cleanly when leaving tab or backgrounding app
-    DisposableEffect(lifecycleOwner, hasPermission) {
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_RESUME -> {
-                    val st = surfaceTexRef
-                    if (hasPermission && st != null) controller.start(st)
-                }
-                Lifecycle.Event.ON_PAUSE -> controller.stop()
-                else -> Unit
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-            controller.stop()
-        }
+    val kView = remember(previewBoxSize, profile, displayRotationDeg) {
+        profile.intrinsicsForDisplay(previewBoxSize.width, previewBoxSize.height, displayRotationDeg)
     }
-
-    val kView = remember(previewBoxSize, profile) {
-        profile.intrinsicsForDisplay(previewBoxSize.width, previewBoxSize.height)
-    }
-    val distDisplay = remember(profile) { profile.distortionForDisplay() }
+    val distDisplay = remember(profile, displayRotationDeg) { profile.distortionForDisplay(displayRotationDeg) }
 
     val tappedRay = tapPx?.let { px ->
         val norm = kView.unprojectToNormalized(px, distDisplay)
@@ -558,20 +500,16 @@ private fun LiveCamera2LabView(
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        if (!hasPermission) {
-            CameraPermissionPromptCard(
-                description = "Grant camera access to stream your phone's real back lens, test manual focus breathing & OIS lock, and tap pixels to unproject 3D bearing rays via K⁻¹.",
-                permissionState = permissionState
-            )
-        } else {
-            // Live 3:4 Portrait Camera2 Feed with Projective Overlay
-            Box(
+        CameraPermissionGate(
+            permissionState = permissionState,
+            description = "Grant camera access to stream your phone's real back lens, test manual focus breathing & OIS lock, and tap pixels to unproject 3D bearing rays via K⁻¹."
+        ) {
+            // Live 3:4 Camera2 Feed with Projective Overlay
+            Camera2PreviewSurface(
+                controller = controller,
+                shouldStream = permissionState.hasPermission,
+                displayRotationDeg = displayRotationDeg,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(3f / 4f)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color.Black)
-                    .border(1.dp, LabColors.Border, RoundedCornerShape(16.dp))
                     .onSizeChanged { previewBoxSize = it }
                     .pointerInput(Unit) {
                         detectTapGestures { offset ->
@@ -579,33 +517,6 @@ private fun LiveCamera2LabView(
                         }
                     }
             ) {
-                AndroidView(
-                    modifier = Modifier.fillMaxSize(),
-                    factory = { ctx ->
-                        TextureView(ctx).apply {
-                            surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                                override fun onSurfaceTextureAvailable(surface: SurfaceTexture, w: Int, h: Int) {
-                                    surfaceTexRef = surface
-                                    setTransform(controller.profile.centerCropTransformMatrix(w, h))
-                                    controller.start(surface)
-                                }
-
-                                override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, w: Int, h: Int) {
-                                    setTransform(controller.profile.centerCropTransformMatrix(w, h))
-                                }
-
-                                override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
-                                    surfaceTexRef = null
-                                    controller.stop()
-                                    return true
-                                }
-
-                                override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
-                            }
-                        }
-                    }
-                )
-
                 // Optical Overlay: Principal Point (cx, cy), ±15° / ±30° FOV rings, and Tapped Ray Reticle
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val cx = kView.cx.toFloat()
@@ -725,9 +636,9 @@ private fun LiveCamera2LabView(
                 val maxDiopters = profile.minFocusDiopters.coerceAtLeast(0.1f)
                 val clampedDiopters = focusDiopters.coerceIn(0f, maxDiopters)
                 val distLabel = if (clampedDiopters < 0.05f) "∞ (Infinity)" else "${fmt("%.2f", 1.0 / clampedDiopters)} m"
-                ParamSlider(
+                LabSlider(
                     label = "Focus Distance ($distLabel)",
-                    valueText = "${fmt("%.2f", clampedDiopters)} D",
+                    valueLabel = "${fmt("%.2f", clampedDiopters)} D",
                     value = clampedDiopters,
                     range = 0f..maxDiopters,
                     color = LabColors.Accent,
@@ -788,36 +699,5 @@ private fun LiveCamera2LabView(
             }
         }
         Spacer(modifier = Modifier.height(14.dp))
-    }
-}
-
-@Composable
-private fun ParamSlider(
-    label: String,
-    valueText: String,
-    value: Float,
-    range: ClosedFloatingPointRange<Float>,
-    color: Color,
-    onValueChange: (Float) -> Unit
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(label, color = LabColors.TextSecondary, fontSize = 11.5.sp)
-            Text(valueText, color = color, fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
-        }
-        Slider(
-            value = value,
-            onValueChange = onValueChange,
-            valueRange = range,
-            colors = SliderDefaults.colors(thumbColor = color, activeTrackColor = color, inactiveTrackColor = LabColors.Border)
-        )
-    }
-}
-
-@Composable
-private fun MetricTag(label: String, value: String, color: Color) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(label, color = LabColors.TextSecondary, fontSize = 10.sp)
-        Text(value, color = color, fontSize = 13.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
     }
 }

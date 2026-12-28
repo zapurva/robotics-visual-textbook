@@ -1,7 +1,6 @@
 package com.robotics.textbook.ui.chapters
 
 import android.graphics.Bitmap
-import android.graphics.SurfaceTexture
 import android.view.TextureView
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -13,14 +12,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -32,7 +28,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -55,20 +50,14 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.robotics.textbook.camera.Camera2Controller
-import com.robotics.textbook.camera.CameraPermissionPromptCard
 import com.robotics.textbook.camera.CameraPermissionState
 import com.robotics.textbook.camera.rememberCameraPermissionState
 import com.robotics.textbook.math.CameraIntrinsics
@@ -77,8 +66,15 @@ import com.robotics.textbook.math.Mat3
 import com.robotics.textbook.math.SE3
 import com.robotics.textbook.math.Vec2
 import com.robotics.textbook.math.Vec3
+import com.robotics.textbook.ui.components.Camera2PreviewSurface
+import com.robotics.textbook.ui.components.CameraPermissionGate
 import com.robotics.textbook.ui.components.ChapterLabShell
+import com.robotics.textbook.ui.components.DraggableQuadOverlay
+import com.robotics.textbook.ui.components.LabSegmentedControl
 import com.robotics.textbook.ui.components.LatexFormulaCard
+import com.robotics.textbook.ui.components.MetricReadoutItem
+import com.robotics.textbook.ui.components.MetricReadoutRow
+import com.robotics.textbook.ui.components.rememberDisplayRotationDegrees
 import com.robotics.textbook.ui.theme.LabColors
 import com.robotics.textbook.ui.theme.LabIcons
 import com.robotics.textbook.ui.theme.fmt
@@ -392,10 +388,10 @@ private fun ProjectiveSandboxView(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             // Projective Invariant vs Euclidean Ratio
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                StatCell7("Cross-Ratio CR", fmt("%.4f", crVal), LabColors.Success)
-                StatCell7("Length |AB|/|BC|", fmt("%.3f", lenRatio), LabColors.Accel)
-                StatCell7("RMS Err", "${fmt("%.2f", normRes?.rmsReprojectionError ?: 0.0)} px", LabColors.Gyro)
+            MetricReadoutRow {
+                MetricReadoutItem("Cross-Ratio CR", fmt("%.4f", crVal), LabColors.Success, valueFontSize = 13.sp)
+                MetricReadoutItem("Length |AB|/|BC|", fmt("%.3f", lenRatio), LabColors.Accel, valueFontSize = 13.sp)
+                MetricReadoutItem("RMS Err", "${fmt("%.2f", normRes?.rmsReprojectionError ?: 0.0)} px", LabColors.Gyro, valueFontSize = 13.sp)
             }
 
             // Hartley Normalization Conditioning Proof
@@ -445,8 +441,7 @@ private fun RectifyAndArCameraLab(
     controller: Camera2Controller,
     permissionState: CameraPermissionState
 ) {
-    val hasPermission = permissionState.hasPermission
-    val lifecycleOwner = LocalLifecycleOwner.current
+    val displayRotationDeg = rememberDisplayRotationDegrees()
     LaunchedEffect(controller) {
         controller.ensureProfileLoaded()
     }
@@ -456,7 +451,6 @@ private fun RectifyAndArCameraLab(
     }.collectAsState(initial = false)
 
     var textureViewRef by remember { mutableStateOf<TextureView?>(null) }
-    var surfaceTexRef by remember { mutableStateOf<SurfaceTexture?>(null) }
 
     var frozenBitmap by vm.frozenBitmapState
     var rectifiedBitmap by vm.rectifiedBitmapState
@@ -469,27 +463,6 @@ private fun RectifyAndArCameraLab(
     var photoCorners by vm.photoCornersState
     var activeHandle by remember { mutableIntStateOf(-1) }
 
-    // Run camera only while live (not frozen)
-    val shouldStreamCamera = hasPermission && frozenBitmap == null
-    DisposableEffect(lifecycleOwner, shouldStreamCamera) {
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_RESUME -> {
-                    val st = surfaceTexRef
-                    if (shouldStreamCamera && st != null) controller.start(st)
-                }
-                Lifecycle.Event.ON_PAUSE -> controller.stop()
-                else -> Unit
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        if (!shouldStreamCamera) controller.stop()
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-            controller.stop()
-        }
-    }
-
     // Compute calibrated homography + SE(3) pose for the frozen photo
     val bmpW = (frozenBitmap?.width ?: 600).toDouble()
     val bmpH = (frozenBitmap?.height ?: 800).toDouble()
@@ -501,8 +474,8 @@ private fun RectifyAndArCameraLab(
     val hRes = remember(imgCornersPx, aspect, frozenBitmap) {
         if (frozenBitmap == null) null else HomographySolver.solveDlt(planeCorners, imgCornersPx, normalize = true)
     }
-    val kBmp = remember(bmpW, bmpH, profile) {
-        profile.intrinsicsForDisplay(bmpW.toInt(), bmpH.toInt())
+    val kBmp = remember(bmpW, bmpH, profile, displayRotationDeg) {
+        profile.intrinsicsForDisplay(bmpW.toInt(), bmpH.toInt(), displayRotationDeg)
     }
     val arPose = remember(hRes, kBmp) {
         hRes?.let { HomographySolver.decomposePlanarPose(it.h, kBmp) }
@@ -532,192 +505,22 @@ private fun RectifyAndArCameraLab(
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        if (!hasPermission) {
-            CameraPermissionPromptCard(
-                description = "Grant camera access to capture a tilted book, A4 page, or poster, rectify it into a bird's-eye scan via H⁻¹, and overlay a 3D AR cube via K⁻¹H → SE(3).",
-                permissionState = permissionState
-            )
-        } else if (frozenBitmap == null) {
-            // LIVE CAMERA CAPTURE VIEW
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(3f / 4f)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color.Black)
-                    .border(1.dp, LabColors.Border, RoundedCornerShape(16.dp))
-            ) {
-                AndroidView(
-                    modifier = Modifier.fillMaxSize(),
-                    factory = { ctx ->
-                        TextureView(ctx).apply {
-                            textureViewRef = this
-                            surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                                override fun onSurfaceTextureAvailable(surface: SurfaceTexture, w: Int, h: Int) {
-                                    surfaceTexRef = surface
-                                    setTransform(controller.profile.centerCropTransformMatrix(w, h))
-                                    controller.start(surface)
-                                }
-                                override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, w: Int, h: Int) {
-                                    setTransform(controller.profile.centerCropTransformMatrix(w, h))
-                                }
-                                override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
-                                    surfaceTexRef = null
-                                    controller.stop()
-                                    return true
-                                }
-                                override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
-                            }
-                        }
-                    }
-                )
-                Text(
-                    text = "Point at an angled book, A4 paper, or screen, then tap Freeze Frame",
-                    color = LabColors.TextPrimary,
-                    fontSize = 11.sp,
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(10.dp)
-                        .background(LabColors.Background.copy(alpha = 0.80f), RoundedCornerShape(8.dp))
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                )
-            }
-
-            Button(
-                onClick = {
-                    val tv = textureViewRef
-                    val captured = tv?.getBitmap(600, 800)
-                    if (captured != null) {
-                        frozenBitmap = captured
-                        rectifiedBitmap = null
-                        rectifyMode = RectifyMode.AR_OVERLAY
-                        controller.stop()
-                    }
-                },
-                enabled = isStreaming,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = LabColors.Accent, contentColor = LabColors.Background)
-            ) {
-                Text("Freeze Frame for 4-Corner Homography", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-            }
-        } else {
-            // FROZEN PHOTO — AR OVERLAY OR BIRD'S-EYE RECTIFIED SCAN
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(LabColors.Surface)
-                    .border(1.dp, LabColors.Border, RoundedCornerShape(10.dp))
-                    .padding(3.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                RectifyMode.entries.forEach { m ->
-                    val sel = rectifyMode == m
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .defaultMinSize(minHeight = 44.dp)
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(if (sel) LabColors.Accent else Color.Transparent)
-                            .selectable(selected = sel, role = Role.Tab, onClick = { rectifyMode = m })
-                            .padding(vertical = 8.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(m.label, color = if (sel) LabColors.Background else LabColors.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-            }
-
-            if (rectifyMode == RectifyMode.AR_OVERLAY) {
-                val latestPhotoCorners by rememberUpdatedState(photoCorners)
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(3f / 4f)
-                        .clip(RoundedCornerShape(16.dp))
-                        .border(1.dp, LabColors.Border, RoundedCornerShape(16.dp))
-                        .pointerInput(Unit) {
-                            detectDragGestures(
-                                onDragStart = { start ->
-                                    var best = -1
-                                    var bestD = 120f
-                                    latestPhotoCorners.forEachIndexed { idx, c ->
-                                        val d = hypot((c.x * size.width).toFloat() - start.x, (c.y * size.height).toFloat() - start.y)
-                                        if (d < bestD) { bestD = d; best = idx }
-                                    }
-                                    activeHandle = best
-                                },
-                                onDragEnd = { activeHandle = -1 },
-                                onDragCancel = { activeHandle = -1 },
-                                onDrag = { change, drag ->
-                                    val i = activeHandle
-                                    if (i in 0..3 && size.width > 0 && size.height > 0) {
-                                        change.consume()
-                                        val curList = latestPhotoCorners
-                                        val cur = curList[i]
-                                        val updated = curList.toMutableList()
-                                        updated[i] = Vec2(
-                                            (cur.x + drag.x / size.width).coerceIn(0.03, 0.97),
-                                            (cur.y + drag.y / size.height).coerceIn(0.03, 0.97)
-                                        )
-                                        photoCorners = updated
-                                    }
-                                }
-                            )
-                        }
+        CameraPermissionGate(
+            permissionState = permissionState,
+            description = "Grant camera access to capture a tilted book, A4 page, or poster, rectify it into a bird's-eye scan via H⁻¹, and overlay a 3D AR cube via K⁻¹H → SE(3)."
+        ) {
+            if (frozenBitmap == null) {
+                // LIVE CAMERA CAPTURE VIEW
+                Camera2PreviewSurface(
+                    controller = controller,
+                    shouldStream = permissionState.hasPermission && frozenBitmap == null,
+                    displayRotationDeg = displayRotationDeg,
+                    onTextureViewReady = { textureViewRef = it }
                 ) {
-                    frozenImageBitmap?.let { imgBmp ->
-                        Image(
-                            bitmap = imgBmp,
-                            contentDescription = "Captured plane",
-                            contentScale = ContentScale.FillBounds,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val sx = size.width / bmpW.toFloat()
-                        val sy = size.height / bmpH.toFloat()
-
-                        // Draw quad border
-                        for (i in 0 until 4) {
-                            val p0 = photoCorners[i]
-                            val p1 = photoCorners[(i + 1) % 4]
-                            drawLine(
-                                color = LabColors.Accent,
-                                start = Offset((p0.x * size.width).toFloat(), (p0.y * size.height).toFloat()),
-                                end = Offset((p1.x * size.width).toFloat(), (p1.y * size.height).toFloat()),
-                                strokeWidth = 3f
-                            )
-                        }
-
-                        // Project 3D AR cube + XYZ axes onto the real photo!
-                        arPose?.let { pose ->
-                            drawArCubeAndTriad(
-                                pose = pose,
-                                k = kBmp,
-                                halfW = halfW * 0.65,
-                                halfH = halfH * 0.65,
-                                cubeHeight = aspect.widthUnits * 0.65,
-                                scaleX = sx,
-                                scaleY = sy
-                            )
-                        }
-
-                        // Corner handles
-                        photoCorners.forEachIndexed { idx, c ->
-                            val o = Offset((c.x * size.width).toFloat(), (c.y * size.height).toFloat())
-                            val drag = idx == activeHandle
-                            drawCircle(if (drag) LabColors.Accent else LabColors.Accel, radius = if (drag) 22f else 15f, center = o, style = Stroke(3.5f))
-                            drawCircle(LabColors.Background.copy(alpha = 0.7f), radius = 5f, center = o)
-                        }
-                    }
-
                     Text(
-                        text = "Drag the 4 yellow handles onto the plane corners",
+                        text = "Point at an angled book, A4 paper, or screen, then tap Freeze Frame",
                         color = LabColors.TextPrimary,
-                        fontSize = 10.5.sp,
+                        fontSize = 11.sp,
                         modifier = Modifier
                             .align(Alignment.TopStart)
                             .padding(10.dp)
@@ -725,80 +528,133 @@ private fun RectifyAndArCameraLab(
                             .padding(horizontal = 8.dp, vertical = 4.dp)
                     )
                 }
-            } else {
-                // BIRD'S-EYE RECTIFIED BITMAP VIEW
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(340.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(LabColors.Background)
-                        .border(1.dp, LabColors.Success.copy(alpha = 0.6f), RoundedCornerShape(16.dp))
-                        .padding(8.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    val rectImg = rectifiedImageBitmap
-                    if (rectImg != null) {
-                        Image(
-                            bitmap = rectImg,
-                            contentDescription = "Rectified top-down scan",
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    } else {
-                        Text("Warping pixels via H⁻¹...", color = LabColors.TextSecondary, fontSize = 12.sp)
-                    }
-                }
-            }
 
-            // Aspect Ratio Selector & Pose Readout Card
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(LabColors.Surface, RoundedCornerShape(14.dp))
-                    .border(1.dp, LabColors.Border, RoundedCornerShape(14.dp))
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    PlaneAspect.entries.forEach { a ->
-                        val sel = aspect == a
-                        Box(
+                Button(
+                    onClick = {
+                        val tv = textureViewRef
+                        val captured = tv?.getBitmap(600, 800)
+                        if (captured != null) {
+                            frozenBitmap = captured
+                            rectifiedBitmap = null
+                            rectifyMode = RectifyMode.AR_OVERLAY
+                            controller.stop()
+                        }
+                    },
+                    enabled = isStreaming,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = LabColors.Accent, contentColor = LabColors.Background)
+                ) {
+                    Text("Freeze Frame for 4-Corner Homography", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                }
+            } else {
+                // FROZEN PHOTO — AR OVERLAY OR BIRD'S-EYE RECTIFIED SCAN
+                LabSegmentedControl(
+                    options = RectifyMode.entries,
+                    selected = rectifyMode,
+                    labelOf = { it.label },
+                    onSelect = { rectifyMode = it }
+                )
+
+                if (rectifyMode == RectifyMode.AR_OVERLAY) {
+                    DraggableQuadOverlay(
+                        imageBitmap = frozenImageBitmap,
+                        corners = photoCorners,
+                        onCornersChange = { photoCorners = it },
+                        activeHandle = activeHandle,
+                        onActiveHandleChange = { activeHandle = it },
+                        contentDescription = "Captured plane",
+                        extraCanvasDraw = {
+                            val sx = size.width / bmpW.toFloat()
+                            val sy = size.height / bmpH.toFloat()
+                            arPose?.let { pose ->
+                                drawArCubeAndTriad(
+                                    pose = pose,
+                                    k = kBmp,
+                                    halfW = halfW * 0.65,
+                                    halfH = halfH * 0.65,
+                                    cubeHeight = aspect.widthUnits * 0.65,
+                                    scaleX = sx,
+                                    scaleY = sy
+                                )
+                            }
+                        }
+                    ) {
+                        Text(
+                            text = "Drag the 4 yellow handles onto the plane corners",
+                            color = LabColors.TextPrimary,
+                            fontSize = 10.5.sp,
                             modifier = Modifier
-                                .weight(1f)
-                                .defaultMinSize(minHeight = 44.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (sel) LabColors.Accent.copy(alpha = 0.2f) else LabColors.Background)
-                                .border(1.dp, if (sel) LabColors.Accent else LabColors.Border, RoundedCornerShape(8.dp))
-                                .selectable(selected = sel, role = Role.Tab, onClick = { aspect = a })
-                                .padding(vertical = 8.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(a.label, color = if (sel) LabColors.Accent else LabColors.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                .align(Alignment.TopStart)
+                                .padding(10.dp)
+                                .background(LabColors.Background.copy(alpha = 0.80f), RoundedCornerShape(8.dp))
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                } else {
+                    // BIRD'S-EYE RECTIFIED BITMAP VIEW
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(340.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(LabColors.Background)
+                            .border(1.dp, LabColors.Success.copy(alpha = 0.6f), RoundedCornerShape(16.dp))
+                            .padding(8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        val rectImg = rectifiedImageBitmap
+                        if (rectImg != null) {
+                            Image(
+                                bitmap = rectImg,
+                                contentDescription = "Rectified top-down scan",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Text("Warping pixels via H⁻¹...", color = LabColors.TextSecondary, fontSize = 12.sp)
                         }
                     }
                 }
 
-                arPose?.let { pose ->
-                    val distUnits = pose.translation.norm()
-                    val normalZ = abs(pose.rotation.matrix.col2().z).coerceIn(0.0, 1.0)
-                    val tiltDeg = acos(normalZ) * 180.0 / PI
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        StatCell7("Cam Dist ‖t‖", "${fmt("%.2f", distUnits)} W", LabColors.Gyro)
-                        StatCell7("Plane Tilt", "${fmt("%.1f", tiltDeg)}°", LabColors.Accel)
-                        StatCell7("Hartley κ", fmt("%.1f", hRes?.conditionNumber ?: 0.0), LabColors.Success)
-                    }
-                }
-
-                OutlinedButton(
-                    onClick = {
-                        frozenBitmap = null
-                        rectifiedBitmap = null
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(10.dp)
+                // Aspect Ratio Selector & Pose Readout Card
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(LabColors.Surface, RoundedCornerShape(14.dp))
+                        .border(1.dp, LabColors.Border, RoundedCornerShape(14.dp))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("Retake Photo (Resume Live Camera2)", fontSize = 12.sp, color = LabColors.Accent)
+                    LabSegmentedControl(
+                        options = PlaneAspect.entries,
+                        selected = aspect,
+                        labelOf = { it.label },
+                        onSelect = { aspect = it },
+                        chipStyle = true
+                    )
+
+                    arPose?.let { pose ->
+                        val distUnits = pose.translation.norm()
+                        val normalZ = abs(pose.rotation.matrix.col2().z).coerceIn(0.0, 1.0)
+                        val tiltDeg = acos(normalZ) * 180.0 / PI
+                        MetricReadoutRow {
+                            MetricReadoutItem("Cam Dist ‖t‖", "${fmt("%.2f", distUnits)} W", LabColors.Gyro, valueFontSize = 13.sp)
+                            MetricReadoutItem("Plane Tilt", "${fmt("%.1f", tiltDeg)}°", LabColors.Accel, valueFontSize = 13.sp)
+                            MetricReadoutItem("Hartley κ", fmt("%.1f", hRes?.conditionNumber ?: 0.0), LabColors.Success, valueFontSize = 13.sp)
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            frozenBitmap = null
+                            rectifiedBitmap = null
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text("Retake Photo (Resume Live Camera2)", fontSize = 12.sp, color = LabColors.Accent)
+                    }
                 }
             }
         }
@@ -929,13 +785,5 @@ private fun ToggleRow7(label: String, checked: Boolean, color: Color, onCheckedC
             onCheckedChange = onCheckedChange,
             colors = SwitchDefaults.colors(checkedTrackColor = color)
         )
-    }
-}
-
-@Composable
-private fun StatCell7(label: String, value: String, color: Color) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(label, color = LabColors.TextSecondary, fontSize = 10.sp)
-        Text(value, color = color, fontSize = 13.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
     }
 }
