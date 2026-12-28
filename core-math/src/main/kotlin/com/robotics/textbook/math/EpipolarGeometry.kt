@@ -280,24 +280,30 @@ object EpipolarGeometry {
     }
 
     /**
-     * Seeded 8-Point RANSAC Fundamental Matrix estimator using Sampson geometric distance,
-     * followed by full-inlier normalized 8-point refit.
+     * Seeded 8-Point RANSAC Fundamental Matrix estimator using Sampson geometric distance
+     * and adaptive stopping bound N = ceil(log(1 - p) / log(1 - w^8)), followed by full-inlier
+     * normalized 8-point refit.
      */
     fun estimateFundamentalRansac(
         matches: List<Pair<Vec2, Vec2>>,
         sampsonThreshPx: Double = 2.5,
         maxIters: Int = 450,
-        seed: Long = 2026L
+        seed: Long = 2026L,
+        confidence: Double = 0.995
     ): RansacFundamentalResult? {
         if (matches.size < 8) return null
         val rng = java.util.Random(seed)
         val threshSq = sampsonThreshPx * sampsonThreshPx
+        val logOneMinusP = kotlin.math.ln((1.0 - confidence).coerceIn(1e-9, 0.5))
 
         var bestInliers = IntArray(0)
         var bestErrSum = Double.POSITIVE_INFINITY
         val sample = IntArray(8)
+        var effectiveMaxIters = maxIters
 
-        for (iter in 0 until maxIters) {
+        var iter = 0
+        while (iter < effectiveMaxIters) {
+            iter++
             var k = 0
             var tries = 0
             while (k < 8 && tries < 64) {
@@ -328,7 +334,16 @@ object EpipolarGeometry {
             if (count > bestInliers.size || (count == bestInliers.size && errSum < bestErrSum)) {
                 bestInliers = inliers.copyOf(count)
                 bestErrSum = errSum
-                if (count > matches.size * 0.85 && iter > 80) break
+                val w = (count.toDouble() / matches.size).coerceIn(1e-6, 1.0)
+                val w2 = w * w
+                val w4 = w2 * w2
+                val w8 = w4 * w4
+                if (w8 >= 1.0 - 1e-12) {
+                    effectiveMaxIters = kotlin.math.min(effectiveMaxIters, max(iter, 20))
+                } else {
+                    val adaptiveN = kotlin.math.ceil(logOneMinusP / kotlin.math.ln(1.0 - w8)).toInt()
+                    effectiveMaxIters = kotlin.math.min(effectiveMaxIters, max(adaptiveN, 25))
+                }
             }
         }
 
@@ -353,7 +368,7 @@ object EpipolarGeometry {
      * Linear 4x4 Direct Linear Transform (DLT) triangulation in calibrated normalized coordinates.
      *
      * Camera 1 sits at T_1W = [I | 0], Camera 2 has pose T_21 = [R | t].
-     * Solves A * X_tilde = 0 (4x4 homogeneous system) via Jacobi eigensolver on A^T A.
+     * Solves A * X_tilde = 0 (4x4 homogeneous system) directly via thin SVD.
      */
     fun triangulatePointDlt(
         pixel1: Vec2,
@@ -434,6 +449,288 @@ object EpipolarGeometry {
             parallaxDeg = parallaxDeg,
             reprojectionErrorPx = errPx
         )
+    }
+
+    /**
+     * Hartley & Zisserman (2004) Algorithm 12.1 (Section 12.5) Optimal Two-View Triangulation:
+     * finds the exact Maximum-Likelihood corrected pixel pair (u1_hat, u2_hat) satisfying
+     * u2_hat^T * F * u1_hat = 0 that globally minimizes ||u1_hat - u1||^2 + ||u2_hat - u2||^2
+     * by solving the exact degree-6 stationary-point polynomial g(t) = 0, then triangulates
+     * the exact intersecting rays via DLT.
+     */
+    fun triangulateOptimalHZ(
+        pixel1: Vec2,
+        pixel2: Vec2,
+        pose21: SE3,
+        k1: CameraIntrinsics,
+        k2: CameraIntrinsics = k1,
+        dist1: DistortionCoeffs = DistortionCoeffs.ZERO,
+        dist2: DistortionCoeffs = DistortionCoeffs.ZERO
+    ): TriangulatedPoint? {
+        // Work in ideal pinhole pixel coordinates if lens distortion is present
+        val ideal1 = if (dist1.isZero) pixel1 else {
+            val n = k1.unprojectToNormalized(pixel1, dist1)
+            Vec2(k1.fx * n.x + k1.skew * n.y + k1.cx, k1.fy * n.y + k1.cy)
+        }
+        val ideal2 = if (dist2.isZero) pixel2 else {
+            val n = k2.unprojectToNormalized(pixel2, dist2)
+            Vec2(k2.fx * n.x + k2.skew * n.y + k2.cx, k2.fy * n.y + k2.cy)
+        }
+
+        val e = essentialFromPose(pose21)
+        val f = fundamentalFromEssential(e, k1, k2)
+        val corrected = findOptimalEpipolarPixelsHZ(ideal1, ideal2, f)
+            ?: return triangulatePointDlt(pixel1, pixel2, pose21, k1, k2, dist1, dist2)
+
+        val tri = triangulatePointDlt(
+            pixel1 = corrected.first,
+            pixel2 = corrected.second,
+            pose21 = pose21,
+            k1 = k1,
+            k2 = k2,
+            dist1 = DistortionCoeffs.ZERO,
+            dist2 = DistortionCoeffs.ZERO
+        ) ?: return triangulatePointDlt(pixel1, pixel2, pose21, k1, k2, dist1, dist2)
+
+        // Report reprojection error relative to the original noisy input pixels
+        val p1 = tri.pointCam1
+        val p2 = pose21 * p1
+        val u1Hat = k1.projectDistorted(p1, dist1)
+        val u2Hat = k2.projectDistorted(p2, dist2)
+        val errPx = if (u1Hat != null && u2Hat != null) {
+            0.5 * ((u1Hat - pixel1).norm() + (u2Hat - pixel2).norm())
+        } else {
+            Double.POSITIVE_INFINITY
+        }
+        return tri.copy(pixel1 = pixel1, pixel2 = pixel2, reprojectionErrorPx = errPx)
+    }
+
+    /**
+     * Computes the exact global minimizer (u1_hat, u2_hat) of ||u1_hat - u1||^2 + ||u2_hat - u2||^2
+     * subject to u2_hat^T * F * u1_hat = 0 (Hartley & Zisserman Algorithm 12.1).
+     */
+    fun findOptimalEpipolarPixelsHZ(u1: Vec2, u2: Vec2, f: Mat3): Pair<Vec2, Vec2>? {
+        // Step 1: Translate both points to the origin: F_T = T2^-T * F * T1^-1
+        val t1Inv = Mat3(
+            1.0, 0.0, u1.x,
+            0.0, 1.0, u1.y,
+            0.0, 0.0, 1.0
+        )
+        val t2Inv = Mat3(
+            1.0, 0.0, u2.x,
+            0.0, 1.0, u2.y,
+            0.0, 0.0, 1.0
+        )
+        val fT = t2Inv.transpose() * f * t1Inv
+
+        // Step 2: Right and left epipoles of F_T normalized so e_x^2 + e_y^2 = 1
+        val svd = LinearAlgebra.svd3x3(fT)
+        if (!svd.singularValues.x.isFinite() || svd.singularValues.x < 1e-12) return null
+        val e1Raw = svd.v.col2()
+        val e2Raw = svd.u.col2()
+        val n1 = sqrt(e1Raw.x * e1Raw.x + e1Raw.y * e1Raw.y)
+        val n2 = sqrt(e2Raw.x * e2Raw.x + e2Raw.y * e2Raw.y)
+        if (n1 < 1e-12 || n2 < 1e-12) return null
+
+        val e1x = e1Raw.x / n1; val e1y = e1Raw.y / n1; val f1 = e1Raw.z / n1
+        val e2x = e2Raw.x / n2; val e2y = e2Raw.y / n2; val f2 = e2Raw.z / n2
+
+        // Step 3: Rigid 2D rotations mapping epipoles to [1, 0, f1]^T and [1, 0, f2]^T
+        val r1 = Mat3(
+            e1x, e1y, 0.0,
+            -e1y, e1x, 0.0,
+            0.0, 0.0, 1.0
+        )
+        val r2 = Mat3(
+            e2x, e2y, 0.0,
+            -e2y, e2x, 0.0,
+            0.0, 0.0, 1.0
+        )
+        val fR = r2 * fT * r1.transpose()
+        val a = fR.m11
+        val b = fR.m12
+        val c = fR.m21
+        val d = fR.m22
+
+        // Step 4: Build degree-6 polynomial g(t) = t * Q(t)^2 - (ad - bc) * R(t)^2 * (at + b) * (ct + d)
+        // where Q(t) = (at+b)^2 + f2^2*(ct+d)^2 = q2*t^2 + q1*t + q0 and R(t) = 1 + f1^2*t^2
+        val f1Sq = f1 * f1
+        val f2Sq = f2 * f2
+        val q2 = a * a + f2Sq * c * c
+        val q1 = 2.0 * (a * b + f2Sq * c * d)
+        val q0 = b * b + f2Sq * d * d
+
+        // Q(t)^2 = sum_{k=0..4} qq[k] t^k
+        val qq = polyMul(doubleArrayOf(q0, q1, q2), doubleArrayOf(q0, q1, q2))
+        // t * Q(t)^2 has degree <= 5 (indices 1..5)
+        val term1 = DoubleArray(7)
+        for (k in qq.indices) term1[k + 1] = qq[k]
+
+        // R(t)^2 = 1 + 2*f1^2*t^2 + f1^4*t^4
+        val rSq = doubleArrayOf(1.0, 0.0, 2.0 * f1Sq, 0.0, f1Sq * f1Sq)
+        // (at + b)(ct + d) = b*d + (a*d + b*c)*t + (a*c)*t^2
+        val pq = doubleArrayOf(b * d, a * d + b * c, a * c)
+        val term2 = polyMul(rSq, pq)
+        val det = a * d - b * c
+        val g = DoubleArray(7) { k -> term1[k] - det * (if (k < term2.size) term2[k] else 0.0) }
+
+        // Step 5: Find all real roots of g(t) = 0 via Durand-Kerner + Newton polish, plus t=0 and t=inf
+        fun evalCost(t: Double): Double {
+            val pt = a * t + b
+            val qt = c * t + d
+            val denom1 = 1.0 + f1Sq * t * t
+            val denom2 = pt * pt + f2Sq * qt * qt
+            if (denom2 < 1e-30) return Double.POSITIVE_INFINITY
+            return (t * t) / denom1 + (qt * qt) / denom2
+        }
+
+        val candidates = ArrayList<Double>(8)
+        candidates.add(0.0)
+        candidates.addAll(findRealRootsPoly(g))
+
+        var bestT = 0.0
+        var bestCost = evalCost(0.0)
+        var bestIsInf = false
+        for (t in candidates) {
+            val cost = evalCost(t)
+            if (cost < bestCost) {
+                bestCost = cost
+                bestT = t
+                bestIsInf = false
+            }
+        }
+        // Check asymptotic cost at t -> infinity
+        val infDen2 = a * a + f2Sq * c * c
+        if (f1Sq > 1e-18 && infDen2 > 1e-18) {
+            val infCost = 1.0 / f1Sq + (c * c) / infDen2
+            if (infCost < bestCost) {
+                bestCost = infCost
+                bestIsInf = true
+            }
+        }
+
+        // Step 6: Closest points on optimal epipolar lines l1, l2 to the origin, mapped back to pixels
+        val l1 = if (bestIsInf) {
+            Vec3(f1, 0.0, -1.0)
+        } else {
+            Vec3(bestT * f1, 1.0, -bestT)
+        }
+        val l2 = if (bestIsInf) {
+            Vec3(-f2 * c, a, c)
+        } else {
+            val pt = a * bestT + b
+            val qt = c * bestT + d
+            Vec3(-f2 * qt, pt, qt)
+        }
+
+        val d1 = l1.x * l1.x + l1.y * l1.y
+        val d2 = l2.x * l2.x + l2.y * l2.y
+        if (d1 < 1e-20 || d2 < 1e-20) return null
+
+        val x1H = Vec3(-l1.x * l1.z, -l1.y * l1.z, d1)
+        val x2H = Vec3(-l2.x * l2.z, -l2.y * l2.z, d2)
+
+        val u1H = t1Inv * (r1.transpose() * x1H)
+        val u2H = t2Inv * (r2.transpose() * x2H)
+        if (abs(u1H.z) < 1e-15 || abs(u2H.z) < 1e-15) return null
+        return Vec2(u1H.x / u1H.z, u1H.y / u1H.z) to Vec2(u2H.x / u2H.z, u2H.y / u2H.z)
+    }
+
+    private fun polyMul(p: DoubleArray, q: DoubleArray): DoubleArray {
+        val out = DoubleArray(p.size + q.size - 1)
+        for (i in p.indices) {
+            for (j in q.indices) {
+                out[i + j] += p[i] * q[j]
+            }
+        }
+        return out
+    }
+
+    /**
+     * Finds all real roots of a low-degree polynomial c[0] + c[1]*t + ... + c[n]*t^n = 0
+     * using Durand-Kerner complex iteration followed by real Newton-Raphson polishing.
+     */
+    private fun findRealRootsPoly(coeffs: DoubleArray): List<Double> {
+        var deg = coeffs.size - 1
+        while (deg > 0 && abs(coeffs[deg]) < 1e-24) deg--
+        if (deg <= 0) return emptyList()
+        if (deg == 1) return listOf(-coeffs[0] / coeffs[1])
+
+        // Normalize to monic polynomial
+        val lead = coeffs[deg]
+        val c = DoubleArray(deg + 1) { coeffs[it] / lead }
+
+        // Cauchy root radius bound R = 1 + max_{k < deg} |c_k|
+        var maxCoef = 0.0
+        for (k in 0 until deg) maxCoef = max(maxCoef, abs(c[k]))
+        val radius = (1.0 + maxCoef).coerceAtMost(1e6)
+
+        // Initialize asymmetric complex roots on circle of radius R
+        val re = DoubleArray(deg)
+        val im = DoubleArray(deg)
+        for (k in 0 until deg) {
+            val angle = 2.0 * PI * k / deg + 0.137
+            re[k] = radius * kotlin.math.cos(angle)
+            im[k] = radius * kotlin.math.sin(angle)
+        }
+
+        // Durand-Kerner iterations
+        for (iter in 0 until 60) {
+            var maxDelta = 0.0
+            for (i in 0 until deg) {
+                val xr = re[i]; val xi = im[i]
+                // Horner evaluate p(z_i)
+                var pr = 1.0; var pi = 0.0
+                for (k in deg - 1 downTo 0) {
+                    val nr = pr * xr - pi * xi + c[k]
+                    val ni = pr * xi + pi * xr
+                    pr = nr; pi = ni
+                }
+                // Denominator = prod_{j != i} (z_i - z_j)
+                var dr = 1.0; var di = 0.0
+                for (j in 0 until deg) {
+                    if (j == i) continue
+                    val diffR = xr - re[j]
+                    val diffI = xi - im[j]
+                    val nr = dr * diffR - di * diffI
+                    val ni = dr * diffI + di * diffR
+                    dr = nr; di = ni
+                }
+                val dNormSq = dr * dr + di * di
+                if (dNormSq < 1e-30) continue
+                val stepR = (pr * dr + pi * di) / dNormSq
+                val stepI = (pi * dr - pr * di) / dNormSq
+                re[i] -= stepR
+                im[i] -= stepI
+                maxDelta = max(maxDelta, sqrt(stepR * stepR + stepI * stepI))
+            }
+            if (maxDelta < 1e-13) break
+        }
+
+        // Collect nearly-real roots and polish with real Newton-Raphson
+        val roots = ArrayList<Double>(deg)
+        for (i in 0 until deg) {
+            if (!re[i].isFinite() || !im[i].isFinite()) continue
+            if (abs(im[i]) < 1e-4 * (1.0 + abs(re[i]))) {
+                var t = re[i]
+                for (p in 0 until 6) {
+                    var pv = c[deg]
+                    var dv = 0.0
+                    for (k in deg - 1 downTo 0) {
+                        dv = dv * t + pv
+                        pv = pv * t + c[k]
+                    }
+                    if (abs(dv) < 1e-24) break
+                    val step = pv / dv
+                    t -= step
+                    if (abs(step) < 1e-14) break
+                }
+                if (t.isFinite() && roots.none { abs(it - t) < 1e-7 }) {
+                    roots.add(t)
+                }
+            }
+        }
+        return roots
     }
 
     /**

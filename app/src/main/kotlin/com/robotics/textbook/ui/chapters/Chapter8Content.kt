@@ -161,9 +161,7 @@ Recall from Chapter 7 that a plane \(Z_W = 0\) maps to pixels via \(H = [\mathbf
         // 8.4
         TextbookBlock.Heading("8.4", """Nonlinear Refinement: Schur-Complement Levenberg–Marquardt on \(SO(3)\times\mathbb{R}^3\)"""),
         TextbookBlock.Prose(
-            """Zhang's closed-form solution minimizes an *algebraic* distance on \(\omega\) and assumes zero lens distortion (\(k_1 = k_2 = 0\)). Under real wide-angle phone lenses, radial barrel distortion shifts outer corners by 5–20 pixels, biasing closed-form \(K\).
-
-To reach Maximum-Likelihood accuracy, we refine intrinsics \(\mathbf{k} = [f_x, f_y, c_x, c_y, k_1, k_2]^\top\) jointly with all \(M\) plane poses \(\{R_i, \mathbf{t}_i\}_{i=1}^M\) by minimizing true pixel reprojection error:"""
+            """Zhang's closed-form solution minimizes an *algebraic* distance on \(\omega\) and assumes zero lens distortion (\(k_1 = k_2 = 0\)). Under real wide-angle phone lenses, radial barrel distortion shifts outer corners by 5–20 pixels, biasing closed-form \(K\). After initializing \((k_1, k_2)\) via linear least squares (Zhang 2000, §3.3), we reach Maximum-Likelihood accuracy by refining intrinsics \(\mathbf{k} = [f_x, f_y, c_x, c_y, k_1, k_2]^\top\) (plus optional tangential \(p_1, p_2\)) jointly with all \(M\) plane poses \(\{R_i, \mathbf{t}_i\}_{i=1}^M\) via Schur-complement bundle adjustment (Triggs et al. 2000) with Nielsen (1999) trust-region damping:"""
         ),
         TextbookBlock.Equation(
             latex = """\min_{\mathbf{k},\, \{R_i \in SO(3),\, \mathbf{t}_i \in \mathbb{R}^3\}} \sum_{i=1}^M \sum_{j=1}^N \left\| \pi\!\left(R_i \mathbf{P}_j + \mathbf{t}_i;\, K, k_1, k_2\right) - \mathbf{u}_{ij} \right\|_2^2""",
@@ -196,7 +194,7 @@ To reach Maximum-Likelihood accuracy, we refine intrinsics \(\mathbf{k} = [f_x, 
         TextbookBlock.Prose(
             """What if you have **no checkerboard and no known rectangle** at all? When you rotate your phone in place about its optical center (\(\mathbf{t} \approx \mathbf{0}\), e.g., panning across a textured room or outdoor skyline), every 3D point regardless of depth obeys the **infinite homography** \(H_i = K R_i K^{-1}\) (with \(\det H_i = +1\) once scale-normalized).
 
-Detecting **Shi-Tomasi corners**, matching zero-mean normalized patches (**ZNCC**), and fitting \(H_i\) with **RANSAC** gives a targetless measurement of \(H_i\). Conjugating the Dual Image of the Absolute Conic \(\omega^* = K K^\top\) cancels \(R_i R_i^\top = I\) cleanly:"""
+Detecting **Shi-Tomasi corners** (Shi & Tomasi 1994), matching zero-mean normalized patches (**ZNCC**), and fitting \(H_i\) with adaptive **RANSAC** (Fischler & Bolles 1981) gives a targetless measurement of \(H_i\). Conjugating the Dual Image of the Absolute Conic \(\omega^* = K K^\top\) (Hartley & Zisserman 2004, §19.6) cancels \(R_i R_i^\top = I\) cleanly:"""
         ),
         TextbookBlock.Equation(
             latex = """H_i \omega^* H_i^\top = (K R_i K^{-1})(K K^\top)(K^{-\top} R_i^\top K^\top) = K (R_i R_i^\top) K^\top = \omega^*""",

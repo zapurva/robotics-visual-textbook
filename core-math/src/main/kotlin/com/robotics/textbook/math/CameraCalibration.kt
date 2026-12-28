@@ -255,11 +255,62 @@ object CameraCalibration {
     }
 
     /**
-     * Nonlinear Maximum-Likelihood refinement via Schur-Complement Levenberg-Marquardt.
+     * Zhang (2000) Section 3.3 closed-form linear least-squares initializer for radial lens distortion
+     * (k1, k2) given intrinsics K and planar view poses {T_i}:
+     *   [ (u - cx)*r^2   (u - cx)*r^4 ] [ k1 ] = [ u_obs - u_ideal ]
+     *   [ (v - cy)*r^2   (v - cy)*r^4 ] [ k2 ]   [ v_obs - v_ideal ]
+     */
+    fun estimateRadialDistortionClosedForm(
+        views: List<PlanarCalibrationView>,
+        intrinsics: CameraIntrinsics,
+        poses: List<SE3>
+    ): DistortionCoeffs {
+        if (views.size != poses.size || views.isEmpty()) return DistortionCoeffs.ZERO
+        val rows = ArrayList<DoubleArray>()
+        val rhs = ArrayList<Double>()
+
+        for (i in views.indices) {
+            val pose = poses[i]
+            val ptsW = views[i].planePoints
+            val ptsU = views[i].imagePoints
+            for (j in ptsW.indices) {
+                val pc = pose * Vec3(ptsW[j].x, ptsW[j].y, 0.0)
+                if (pc.z <= 1e-5) continue
+                val x = pc.x / pc.z
+                val y = pc.y / pc.z
+                val r2 = x * x + y * y
+                val r4 = r2 * r2
+                val duIdeal = intrinsics.fx * x + intrinsics.skew * y
+                val dvIdeal = intrinsics.fy * y
+                val uIdeal = duIdeal + intrinsics.cx
+                val vIdeal = dvIdeal + intrinsics.cy
+
+                rows.add(doubleArrayOf(duIdeal * r2, duIdeal * r4))
+                rhs.add(ptsU[j].x - uIdeal)
+                rows.add(doubleArrayOf(dvIdeal * r2, dvIdeal * r4))
+                rhs.add(ptsU[j].y - vIdeal)
+            }
+        }
+        if (rows.size < 4) return DistortionCoeffs.ZERO
+        val qr = LinearAlgebra.solveLeastSquaresQr(rows.toTypedArray(), rhs.toDoubleArray(), eps = 1e-12)
+        val sol = qr.solution ?: return DistortionCoeffs.ZERO
+        val k1 = sol[0]
+        val k2 = sol[1]
+        if (!k1.isFinite() || !k2.isFinite()) return DistortionCoeffs.ZERO
+        return DistortionCoeffs(k1 = k1.coerceIn(-2.0, 2.0), k2 = k2.coerceIn(-2.0, 2.0))
+    }
+
+    /**
+     * Nonlinear Maximum-Likelihood refinement via Schur-Complement Levenberg-Marquardt
+     * with Nielsen (1999) trust-region gain ratio damping.
      *
-     * Minimizes sum_{i,j} || projectDistorted(R_i * P_j + t_i; K, k1, k2) - u_ij ||^2
-     * using exact analytical Jacobians and SO(3) exponential-map pose updates
-     * R_i <- exp([dphi_i]_x) * R_i, t_i <- t_i + dt_i.
+     * Minimizes sum_{i,j} || projectDistorted(R_i * P_j + t_i; K, k1, k2[, p1, p2]) - u_ij ||^2
+     * using exact analytical Jacobians and SO(3) x R^3 pose retractions:
+     *   R_i <- exp([dphi_i]_x) * R_i,   t_i <- t_i + dt_i.
+     *
+     * When [refineDistortion] is true and [initialDistortion] is zero, automatically warm-starts
+     * (k1, k2) via Zhang (2000) Section 3.3 closed-form linear least squares if it lowers RMS.
+     * Set [refineTangential] = true (with >= 24 total points) to also optimize (p1, p2).
      */
     fun refineLevenbergMarquardt(
         views: List<PlanarCalibrationView>,
@@ -267,7 +318,8 @@ object CameraCalibration {
         initialPoses: List<SE3>,
         initialDistortion: DistortionCoeffs = DistortionCoeffs.ZERO,
         refineDistortion: Boolean = true,
-        maxIterations: Int = 30
+        maxIterations: Int = 30,
+        refineTangential: Boolean = false
     ): CalibrationLmResult {
         require(views.size == initialPoses.size && views.isNotEmpty())
         require(views.all { it.planePoints.size == it.imagePoints.size && it.planePoints.isNotEmpty() }) {
@@ -276,7 +328,12 @@ object CameraCalibration {
 
         val totalPoints = views.sumOf { it.planePoints.size }
         val useDist = refineDistortion && totalPoints >= 16
-        val pDim = if (useDist) 6 else 4 // [fx, fy, cx, cy, (k1, k2)]
+        val useTangential = useDist && refineTangential && totalPoints >= 24
+        val pDim = when {
+            useTangential -> 8 // [fx, fy, cx, cy, k1, k2, p1, p2]
+            useDist -> 6       // [fx, fy, cx, cy, k1, k2]
+            else -> 4          // [fx, fy, cx, cy]
+        }
         val mViews = views.size
 
         var fx = initialIntrinsics.fx
@@ -286,8 +343,8 @@ object CameraCalibration {
         val skewFixed = initialIntrinsics.skew
         var k1 = initialDistortion.k1
         var k2 = initialDistortion.k2
-        val p1Fixed = initialDistortion.p1
-        val p2Fixed = initialDistortion.p2
+        var p1 = initialDistortion.p1
+        var p2 = initialDistortion.p2
         val k3Fixed = initialDistortion.k3
         var poses = initialPoses.toList()
 
@@ -300,14 +357,30 @@ object CameraCalibration {
             height = initialIntrinsics.height,
             skew = skewFixed
         )
-        fun curDist() = DistortionCoeffs(k1 = k1, k2 = k2, p1 = p1Fixed, p2 = p2Fixed, k3 = k3Fixed)
+        fun curDist() = DistortionCoeffs(k1 = k1, k2 = k2, p1 = p1, p2 = p2, k3 = k3Fixed)
 
         val initialRms = computeRmsReprojectionError(views, curIntrinsics(), curDist(), poses)
-        var currentCost = 0.5 * initialRms * initialRms * totalPoints
-        val rmsHistory = ArrayList<Double>(maxIterations + 1)
+
+        // Zhang §3.3 closed-form radial distortion warm-start when starting from zero distortion
+        if (useDist && initialDistortion.isZero) {
+            val zhangDist = estimateRadialDistortionClosedForm(views, curIntrinsics(), poses)
+            val warmRms = computeRmsReprojectionError(views, curIntrinsics(), zhangDist, poses, rejectBehindCamera = true)
+            if (warmRms.isFinite() && warmRms < initialRms) {
+                k1 = zhangDist.k1
+                k2 = zhangDist.k2
+            }
+        }
+
+        val startRms = computeRmsReprojectionError(views, curIntrinsics(), curDist(), poses)
+        var currentCost = 0.5 * startRms * startRms * totalPoints
+        val rmsHistory = ArrayList<Double>(maxIterations + 2)
         rmsHistory.add(initialRms)
+        if (startRms < initialRms - 1e-12) {
+            rmsHistory.add(startRms)
+        }
 
         var mu = 1e-3
+        var nu = 2.0
         var itersDone = 0
 
         for (iter in 0 until maxIterations) {
@@ -354,25 +427,35 @@ object CameraCalibration {
                     val dRadDr2 = k1 + 2.0 * k2 * r2 + 3.0 * k3Fixed * r4
 
                     val xy = x * y
-                    val xd = x * rad + 2.0 * p1Fixed * xy + p2Fixed * (r2 + 2.0 * x * x)
-                    val yd = y * rad + p1Fixed * (r2 + 2.0 * y * y) + 2.0 * p2Fixed * xy
+                    val xd = x * rad + 2.0 * p1 * xy + p2 * (r2 + 2.0 * x * x)
+                    val yd = y * rad + p1 * (r2 + 2.0 * y * y) + 2.0 * p2 * xy
                     val uHat = fx * xd + skewFixed * yd + cx
                     val vHat = fy * yd + cy
                     val rx = uHat - ptsU[j].x
                     val ry = vHat - ptsU[j].y
 
-                    // Intrinsics Jacobian d(u, v) / d(fx, fy, cx, cy, [k1, k2])
+                    // Intrinsics Jacobian d(u, v) / d(fx, fy, cx, cy, [k1, k2, [p1, p2]])
                     jK0[0] = xd; jK0[1] = 0.0; jK0[2] = 1.0; jK0[3] = 0.0
                     jK1[0] = 0.0; jK1[1] = yd; jK1[2] = 0.0; jK1[3] = 1.0
                     if (useDist) {
                         jK0[4] = (fx * x + skewFixed * y) * r2; jK0[5] = (fx * x + skewFixed * y) * r4
                         jK1[4] = fy * y * r2; jK1[5] = fy * y * r4
                     }
+                    if (useTangential) {
+                        val dxdDp1 = 2.0 * xy
+                        val dydDp1 = r2 + 2.0 * y * y
+                        val dxdDp2 = r2 + 2.0 * x * x
+                        val dydDp2 = 2.0 * xy
+                        jK0[6] = fx * dxdDp1 + skewFixed * dydDp1
+                        jK1[6] = fy * dydDp1
+                        jK0[7] = fx * dxdDp2 + skewFixed * dydDp2
+                        jK1[7] = fy * dydDp2
+                    }
 
                     // Distortion Jacobian d(xd, yd) / d(x, y)
-                    val dd00 = rad + 2.0 * x * x * dRadDr2 + 2.0 * p1Fixed * y + 6.0 * p2Fixed * x
-                    val dd01 = 2.0 * xy * dRadDr2 + 2.0 * p1Fixed * x + 2.0 * p2Fixed * y
-                    val dd11 = rad + 2.0 * y * y * dRadDr2 + 6.0 * p1Fixed * y + 2.0 * p2Fixed * x
+                    val dd00 = rad + 2.0 * x * x * dRadDr2 + 2.0 * p1 * y + 6.0 * p2 * x
+                    val dd01 = 2.0 * xy * dRadDr2 + 2.0 * p1 * x + 2.0 * p2 * y
+                    val dd11 = rad + 2.0 * y * y * dRadDr2 + 6.0 * p1 * y + 2.0 * p2 * x
 
                     // d(u, v) / d(X, Y, Z) = K_2x2 * d(xd, yd)/d(x, y) * d(x, y)/d(X, Y, Z)
                     val duDx = fx * dd00 + skewFixed * dd01
@@ -422,7 +505,7 @@ object CameraCalibration {
             }
             for (a in 0 until pDim) for (b in 0 until a) uMat[a][b] = uMat[b][a]
 
-            // Try solving LM step with damping mu (inner backtrack loop)
+            // Try solving LM step with Nielsen (1999) trust-region gain ratio rho = dC_actual / dC_pred
             var accepted = false
             var stepNorm = 0.0
             for (dampTry in 0 until 8) {
@@ -478,21 +561,31 @@ object CameraCalibration {
 
                 val dk = if (schurOk) LinearAlgebra.solveLinearSystem(sMat, sRhs, eps = 1e-14) else null
                 if (dk == null) {
-                    mu *= 10.0
+                    mu = min(mu * nu, 1e9)
+                    nu = min(nu * 2.0, 1e6)
                     continue
                 }
 
-                // Back-substitute per-view pose increments
+                // Back-substitute per-view pose increments and compute exact quadratic predicted cost drop
                 val candFx = fx + dk[0]
                 val candFy = fy + dk[1]
                 val candCx = cx + dk[2]
                 val candCy = cy + dk[3]
                 val candK1 = if (useDist) (k1 + dk[4]).coerceIn(-2.0, 2.0) else k1
                 val candK2 = if (useDist) (k2 + dk[5]).coerceIn(-2.0, 2.0) else k2
+                val candP1 = if (useTangential) (p1 + dk[6]).coerceIn(-0.5, 0.5) else p1
+                val candP2 = if (useTangential) (p2 + dk[7]).coerceIn(-0.5, 0.5) else p2
 
                 if (candFx <= 10.0 || candFy <= 10.0) {
-                    mu *= 10.0
+                    mu = min(mu * nu, 1e9)
+                    nu = min(nu * 2.0, 1e6)
                     continue
+                }
+
+                // Exact quadratic predicted decrease: dC_pred = 0.5 * dx^T * (mu * D * dx + g)
+                var predDrop = 0.0
+                for (a in 0 until pDim) {
+                    predDrop += 0.5 * dk[a] * (mu * max(uMat[a][a], 1e-6) * dk[a] + gK[a])
                 }
 
                 val candPoses = ArrayList<SE3>(mViews)
@@ -502,6 +595,9 @@ object CameraCalibration {
                         var v = zVecs[i][r]
                         for (c in 0 until pDim) v -= yMats[i][r][c] * dk[c]
                         v
+                    }
+                    for (r in 0 until 6) {
+                        predDrop += 0.5 * dp[r] * (mu * max(vMats[i][r][r], 1e-6) * dp[r] + gPs[i][r])
                     }
                     dpSq += dp.sumOf { it * it }
                     val dPhi = Vec3(dp[0], dp[1], dp[2])
@@ -520,7 +616,7 @@ object CameraCalibration {
                     height = initialIntrinsics.height,
                     skew = skewFixed
                 )
-                val candDist = DistortionCoeffs(k1 = candK1, k2 = candK2, p1 = p1Fixed, p2 = p2Fixed, k3 = k3Fixed)
+                val candDist = DistortionCoeffs(k1 = candK1, k2 = candK2, p1 = candP1, p2 = candP2, k3 = k3Fixed)
                 val candRms = computeRmsReprojectionError(
                     views = views,
                     intrinsics = candIntr,
@@ -529,19 +625,26 @@ object CameraCalibration {
                     rejectBehindCamera = true
                 )
                 val candCost = if (candRms.isFinite()) 0.5 * candRms * candRms * totalPoints else Double.POSITIVE_INFINITY
+                val actualDrop = currentCost - candCost
+                val rho = if (predDrop > 1e-18 && actualDrop.isFinite()) actualDrop / predDrop else -1.0
 
-                if (candCost < currentCost) {
+                if (actualDrop > 0.0 && rho > 0.0) {
                     fx = candFx; fy = candFy; cx = candCx; cy = candCy
-                    k1 = candK1; k2 = candK2
+                    k1 = candK1; k2 = candK2; p1 = candP1; p2 = candP2
                     poses = candPoses
                     currentCost = candCost
                     rmsHistory.add(candRms)
                     stepNorm = sqrt(dpSq)
-                    mu = max(mu * 0.3, 1e-9)
+                    // Nielsen (1999) smooth damping update
+                    val t = 2.0 * rho - 1.0
+                    val factor = max(1.0 / 3.0, 1.0 - t * t * t)
+                    mu = max(mu * factor, 1e-9)
+                    nu = 2.0
                     accepted = true
                     break
                 } else {
-                    mu = min(mu * 5.0, 1e9)
+                    mu = min(mu * nu, 1e9)
+                    nu = min(nu * 2.0, 1e6)
                 }
             }
 

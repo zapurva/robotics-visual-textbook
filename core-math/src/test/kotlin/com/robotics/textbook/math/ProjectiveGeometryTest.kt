@@ -165,4 +165,37 @@ class ProjectiveGeometryTest {
         org.junit.Assert.assertTrue("Undistorted coords must stay finite", beyond.x.isFinite() && beyond.y.isFinite())
         org.junit.Assert.assertTrue("Damped undistort must not diverge (norm=${beyond.norm()})", beyond.norm() < 10.0)
     }
+
+    @Test
+    fun se3AdjointSatisfiesConjugationAndMatrixConsistency() {
+        val t = SE3(SO3.exp(Vec3(0.45, -0.72, 0.31)), Vec3(1.2, -0.8, 2.3))
+        val xi = Twist6(Vec3(0.18, -0.25, 0.14), Vec3(-0.22, 0.17, 0.33))
+
+        // Direct conjugation identity: exp(Ad_T * xi) == T * exp(xi) * T^-1
+        val adXi = t.applyAdjoint(xi)
+        val lhs = SE3.exp(adXi)
+        val rhs = t * SE3.exp(xi) * t.inverse()
+        assertEquals(0.0, (lhs.rotation.matrix - rhs.rotation.matrix).frobeniusNormSq(), 1e-11)
+        assertEquals(0.0, (lhs.translation - rhs.translation).norm(), 1e-11)
+
+        // 6x6 matrix form matches applyAdjoint
+        val adMat = t.adjoint()
+        val xiVec = doubleArrayOf(xi.rho.x, xi.rho.y, xi.rho.z, xi.phi.x, xi.phi.y, xi.phi.z)
+        val prod = DoubleArray(6) { r -> (0 until 6).sumOf { c -> adMat[r][c] * xiVec[c] } }
+        assertEquals(adXi.rho.x, prod[0], 1e-12)
+        assertEquals(adXi.rho.y, prod[1], 1e-12)
+        assertEquals(adXi.rho.z, prod[2], 1e-12)
+        assertEquals(adXi.phi.x, prod[3], 1e-12)
+        assertEquals(adXi.phi.y, prod[4], 1e-12)
+        assertEquals(adXi.phi.z, prod[5], 1e-12)
+
+        // Inverse property: Ad_{T^-1} * Ad_T == I_6
+        val adInv = t.inverse().adjoint()
+        for (r in 0 until 6) {
+            for (c in 0 until 6) {
+                val v = (0 until 6).sumOf { k -> adInv[r][k] * adMat[k][c] }
+                assertEquals(if (r == c) 1.0 else 0.0, v, 1e-11)
+            }
+        }
+    }
 }

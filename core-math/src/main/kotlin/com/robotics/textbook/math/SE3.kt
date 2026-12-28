@@ -61,6 +61,33 @@ data class SE3(
     /** Right manifold difference: T2 (-) T1 = log(T1^-1 * T2). */
     infix fun boxminus(other: SE3): Twist6 = (other.inverse() * this).log()
 
+    /**
+     * 6x6 Adjoint matrix Ad_T mapping tangent twists from local frame to parent frame:
+     *   exp(Ad_T * xi) = T * exp(xi) * T^-1.
+     * Under our twist ordering xi = [rho; phi]:
+     *   Ad_T = [ R        [t]_x * R ]
+     *          [ 0_{3x3}  R         ]
+     */
+    fun adjoint(): Array<DoubleArray> {
+        val r = rotation.matrix
+        val tCrossR = translation.hat() * r
+        return arrayOf(
+            doubleArrayOf(r.m00, r.m01, r.m02, tCrossR.m00, tCrossR.m01, tCrossR.m02),
+            doubleArrayOf(r.m10, r.m11, r.m12, tCrossR.m10, tCrossR.m11, tCrossR.m12),
+            doubleArrayOf(r.m20, r.m21, r.m22, tCrossR.m20, tCrossR.m21, tCrossR.m22),
+            doubleArrayOf(0.0, 0.0, 0.0, r.m00, r.m01, r.m02),
+            doubleArrayOf(0.0, 0.0, 0.0, r.m10, r.m11, r.m12),
+            doubleArrayOf(0.0, 0.0, 0.0, r.m20, r.m21, r.m22)
+        )
+    }
+
+    /** Applies the SE(3) adjoint action directly to a twist: Ad_T * xi = [R*rho + t x (R*phi); R*phi]. */
+    fun applyAdjoint(xi: Twist6): Twist6 {
+        val rPhi = rotation * xi.phi
+        val rRho = rotation * xi.rho + (translation cross rPhi)
+        return Twist6(rho = rRho, phi = rPhi)
+    }
+
     /** Exports column-major 4x4 float matrix for OpenGL ES rendering. */
     fun toOpenGl4x4(): FloatArray = rotation.matrix.toOpenGl4x4(translation)
 

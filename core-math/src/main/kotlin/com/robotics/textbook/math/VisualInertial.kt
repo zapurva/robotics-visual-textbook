@@ -21,7 +21,8 @@ data class PnPResult(
 /**
  * Forster et al. (2017) on-manifold preintegrated IMU factor between keyframes i and j,
  * including exact first-order bias Jacobians so bias updates require O(1) correction
- * without re-integrating raw high-rate IMU samples.
+ * without re-integrating raw high-rate IMU samples, plus the 9x9 preintegration noise
+ * covariance Sigma_{ij} over tangent errors [delta_phi; delta_v; delta_p] (Forster Eq. A.9).
  */
 data class ImuPreintegration(
     val deltaR: SO3,
@@ -35,14 +36,53 @@ data class ImuPreintegration(
     val jVbg: Mat3,
     val jVba: Mat3,
     val jPbg: Mat3,
-    val jPba: Mat3
+    val jPba: Mat3,
+    val covariance9x9: DoubleArray = DoubleArray(81)
 ) {
+    /** Reads entry (row, col) of the 9x9 noise covariance over [delta_phi(0..2), delta_v(3..5), delta_p(6..8)]. */
+    fun covAt(row: Int, col: Int): Double = covariance9x9[row * 9 + col]
+
     /** O(1) first-order bias correction when gyro/accel biases shift by (dBg, dBa). */
     fun correctedForBiasDelta(dBg: Vec3, dBa: Vec3): Triple<SO3, Vec3, Vec3> {
         val rCorr = deltaR * SO3.exp(jRbg * dBg)
         val vCorr = deltaV + jVbg * dBg + jVba * dBa
         val pCorr = deltaP + jPbg * dBg + jPba * dBa
         return Triple(rCorr, vCorr, pCorr)
+    }
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is ImuPreintegration) return false
+        return deltaR == other.deltaR &&
+            deltaV == other.deltaV &&
+            deltaP == other.deltaP &&
+            dtTotal == other.dtTotal &&
+            sampleCount == other.sampleCount &&
+            biasGyro == other.biasGyro &&
+            biasAccel == other.biasAccel &&
+            jRbg == other.jRbg &&
+            jVbg == other.jVbg &&
+            jVba == other.jVba &&
+            jPbg == other.jPbg &&
+            jPba == other.jPba &&
+            covariance9x9.contentEquals(other.covariance9x9)
+    }
+
+    override fun hashCode(): Int {
+        var result = deltaR.hashCode()
+        result = 31 * result + deltaV.hashCode()
+        result = 31 * result + deltaP.hashCode()
+        result = 31 * result + dtTotal.hashCode()
+        result = 31 * result + sampleCount
+        result = 31 * result + biasGyro.hashCode()
+        result = 31 * result + biasAccel.hashCode()
+        result = 31 * result + jRbg.hashCode()
+        result = 31 * result + jVbg.hashCode()
+        result = 31 * result + jVba.hashCode()
+        result = 31 * result + jPbg.hashCode()
+        result = 31 * result + jPba.hashCode()
+        result = 31 * result + covariance9x9.contentHashCode()
+        return result
     }
 }
 
@@ -68,11 +108,19 @@ data class VioScaleInitResult(
 
 /**
  * Stateful Forster (2017) on-manifold IMU preintegrator accumulating high-rate
- * (omega_B, specificForce_B, dt) samples between two visual keyframes.
+ * (omega_B, specificForce_B, dt) samples between two visual keyframes, with exact
+ * 9x9 noise covariance propagation (Forster Eq. A.9) and optional RK2 midpoint integration.
+ *
+ * @param gyroNoiseDensity continuous gyro white-noise density sigma_g in rad / (s * sqrt(Hz))
+ * @param accelNoiseDensity continuous accel white-noise density sigma_a in m / (s^2 * sqrt(Hz))
+ * @param useMidpoint when true, uses trapezoidal / RK2 midpoint integration between consecutive samples
  */
 class ImuPreintegrator(
     val biasGyro: Vec3 = Vec3.ZERO,
-    val biasAccel: Vec3 = Vec3.ZERO
+    val biasAccel: Vec3 = Vec3.ZERO,
+    val gyroNoiseDensity: Double = 0.005,
+    val accelNoiseDensity: Double = 0.05,
+    val useMidpoint: Boolean = false
 ) {
     private var dR: SO3 = SO3.IDENTITY
     private var dV: Vec3 = Vec3.ZERO
@@ -87,6 +135,13 @@ class ImuPreintegrator(
     private var jPbg: Mat3 = Mat3.ZERO
     private var jPba: Mat3 = Mat3.ZERO
 
+    // 9x9 preintegration noise covariance over [delta_phi(0..2), delta_v(3..5), delta_p(6..8)]
+    private val cov = Array(9) { DoubleArray(9) }
+
+    // Previous bias-corrected sample for RK2 midpoint mode
+    private var prevOmega: Vec3? = null
+    private var prevAcc: Vec3? = null
+
     fun reset() {
         dR = SO3.IDENTITY
         dV = Vec3.ZERO
@@ -98,20 +153,37 @@ class ImuPreintegrator(
         jVba = Mat3.ZERO
         jPbg = Mat3.ZERO
         jPba = Mat3.ZERO
+        for (r in 0 until 9) cov[r].fill(0.0)
+        prevOmega = null
+        prevAcc = null
     }
 
     /** Integrates one IMU sample (gyro rad/s, specific force m/s^2, step dt s). */
     fun integrate(omegaRaw: Vec3, specificForceRaw: Vec3, dt: Double) {
         if (dt <= 0.0 || dt > 0.25) return
-        val omega = omegaRaw - biasGyro
-        val acc = specificForceRaw - biasAccel
+        val omegaCur = omegaRaw - biasGyro
+        val accCur = specificForceRaw - biasAccel
 
-        val dPhi = omega * dt
+        val pOmega = prevOmega
+        val pAcc = prevAcc
+        val omegaStep = if (useMidpoint && pOmega != null) (pOmega + omegaCur) * 0.5 else omegaCur
+
+        val dPhi = omegaStep * dt
         val dRk = SO3.exp(dPhi)
         val jr = SO3.rightJacobian(dPhi)
         val rMat = dR.matrix
-        val accSkew = skew(acc)
         val halfDt2 = 0.5 * dt * dt
+
+        // Effective body-frame acceleration over [t_k, t_{k+1}] (in frame k) so dR * accEff = accInI
+        val accEff = if (useMidpoint && pAcc != null) {
+            (pAcc + (dRk * accCur)) * 0.5
+        } else {
+            accCur
+        }
+        val accSkew = accEff.hat()
+
+        // Propagate 9x9 noise covariance Sigma_{k+1} = A_k Sigma_k A_k^T + B_k Sigma_eta B_k^T (Forster Eq. A.9)
+        propagateCovariance(rMat = rMat, dRkT = dRk.matrix.transpose(), accSkew = accSkew, jr = jr, dt = dt)
 
         // Update position & velocity bias Jacobians using start-of-step dR and jRbg
         jPba = jPba + jVba * dt - rMat * halfDt2
@@ -121,35 +193,115 @@ class ImuPreintegrator(
         jRbg = dRk.matrix.transpose() * jRbg - jr * dt
 
         // Integrate state on SO(3) x R^3 x R^3
-        val accInI = dR * acc
+        val accInI = dR * accEff
         dP = dP + dV * dt + accInI * halfDt2
         dV = dV + accInI * dt
         dR = (dR * dRk).reorthogonalize()
 
+        prevOmega = omegaCur
+        prevAcc = accCur
         dtTotal += dt
         count++
     }
 
-    fun snapshot(): ImuPreintegration = ImuPreintegration(
-        deltaR = dR,
-        deltaV = dV,
-        deltaP = dP,
-        dtTotal = dtTotal,
-        sampleCount = count,
-        biasGyro = biasGyro,
-        biasAccel = biasAccel,
-        jRbg = jRbg,
-        jVbg = jVbg,
-        jVba = jVba,
-        jPbg = jPbg,
-        jPba = jPba
-    )
+    private fun propagateCovariance(rMat: Mat3, dRkT: Mat3, accSkew: Mat3, jr: Mat3, dt: Double) {
+        val halfDt2 = 0.5 * dt * dt
+        val negRAccDt = (rMat * accSkew) * (-dt)
+        val negRAccHalfDt2 = (rMat * accSkew) * (-halfDt2)
 
-    private fun skew(v: Vec3): Mat3 = Mat3(
-        0.0, -v.z, v.y,
-        v.z, 0.0, -v.x,
-        -v.y, v.x, 0.0
-    )
+        // Build 9x9 state-transition matrix A_k
+        val a = Array(9) { DoubleArray(9) }
+        place3x3(a, 0, 0, dRkT)
+        place3x3(a, 3, 0, negRAccDt)
+        a[3][3] = 1.0; a[4][4] = 1.0; a[5][5] = 1.0
+        place3x3(a, 6, 0, negRAccHalfDt2)
+        a[6][3] = dt; a[7][4] = dt; a[8][5] = dt
+        a[6][6] = 1.0; a[7][7] = 1.0; a[8][8] = 1.0
+
+        // tmp = A_k * Sigma_k
+        val tmp = Array(9) { DoubleArray(9) }
+        for (i in 0 until 9) {
+            for (k in 0 until 9) {
+                val aik = a[i][k]
+                if (aik == 0.0) continue
+                for (j in 0 until 9) {
+                    tmp[i][j] += aik * cov[k][j]
+                }
+            }
+        }
+
+        // next = tmp * A_k^T
+        val next = Array(9) { DoubleArray(9) }
+        for (i in 0 until 9) {
+            for (j in i until 9) {
+                var sum = 0.0
+                for (k in 0 until 9) sum += tmp[i][k] * a[j][k]
+                next[i][j] = sum
+                next[j][i] = sum
+            }
+        }
+
+        // Add B_k * Sigma_eta * B_k^T where Sigma_eta = diag(sigma_g^2 / dt * I3, sigma_a^2 / dt * I3)
+        // B_phi = Jr * dt  =>  B_phi * (sigma_g^2 / dt) * B_phi^T = (sigma_g^2 * dt) * Jr * Jr^T
+        val varG = gyroNoiseDensity * gyroNoiseDensity * dt
+        val varA = accelNoiseDensity * accelNoiseDensity * dt
+        val jrJrT = jr * jr.transpose()
+        // For accel block: B_v = R * dt, B_p = R * (0.5 * dt^2), R * R^T = I_3, sigma_{a,d}^2 = sigma_a^2 / dt:
+        //   v-v: sigma_a^2 * dt * I_3,  v-p: 0.5 * sigma_a^2 * dt^2 * I_3,  p-p: 0.25 * sigma_a^2 * dt^3 * I_3
+        val covVV = varA
+        val covVP = 0.5 * varA * dt
+        val covPP = 0.25 * varA * dt * dt
+
+        addScaled3x3(next, 0, 0, jrJrT, varG)
+        for (axis in 0 until 3) {
+            next[3 + axis][3 + axis] += covVV
+            next[3 + axis][6 + axis] += covVP
+            next[6 + axis][3 + axis] += covVP
+            next[6 + axis][6 + axis] += covPP
+        }
+
+        for (i in 0 until 9) {
+            for (j in 0 until 9) {
+                cov[i][j] = 0.5 * (next[i][j] + next[j][i])
+            }
+        }
+    }
+
+    private fun place3x3(dst: Array<DoubleArray>, row0: Int, col0: Int, m: Mat3) {
+        dst[row0][col0] = m.m00; dst[row0][col0 + 1] = m.m01; dst[row0][col0 + 2] = m.m02
+        dst[row0 + 1][col0] = m.m10; dst[row0 + 1][col0 + 1] = m.m11; dst[row0 + 1][col0 + 2] = m.m12
+        dst[row0 + 2][col0] = m.m20; dst[row0 + 2][col0 + 1] = m.m21; dst[row0 + 2][col0 + 2] = m.m22
+    }
+
+    private fun addScaled3x3(dst: Array<DoubleArray>, row0: Int, col0: Int, m: Mat3, s: Double) {
+        dst[row0][col0] += m.m00 * s; dst[row0][col0 + 1] += m.m01 * s; dst[row0][col0 + 2] += m.m02 * s
+        dst[row0 + 1][col0] += m.m10 * s; dst[row0 + 1][col0 + 1] += m.m11 * s; dst[row0 + 1][col0 + 2] += m.m12 * s
+        dst[row0 + 2][col0] += m.m20 * s; dst[row0 + 2][col0 + 1] += m.m21 * s; dst[row0 + 2][col0 + 2] += m.m22 * s
+    }
+
+    fun snapshot(): ImuPreintegration {
+        val flatCov = DoubleArray(81)
+        for (r in 0 until 9) {
+            for (c in 0 until 9) {
+                flatCov[r * 9 + c] = cov[r][c]
+            }
+        }
+        return ImuPreintegration(
+            deltaR = dR,
+            deltaV = dV,
+            deltaP = dP,
+            dtTotal = dtTotal,
+            sampleCount = count,
+            biasGyro = biasGyro,
+            biasAccel = biasAccel,
+            jRbg = jRbg,
+            jVbg = jVbg,
+            jVba = jVba,
+            jPbg = jPbg,
+            jPba = jPba,
+            covariance9x9 = flatCov
+        )
+    }
 }
 
 /**
@@ -391,10 +543,12 @@ object VisualInertial {
      *
      * Given N keyframes with:
      *  - [bodyRotationsWorld]: R_{W B_k} in SO(3) (k = 0..N-1)
-     *  - [unitlessPositionsWorld]: scale-ambiguous visual body positions p_bar_k (k = 0..N-1)
+     *  - [unitlessPositionsWorld]: scale-ambiguous visual positions p_bar_k (k = 0..N-1)
      *  - [preintegrations]: N-1 Forster IMU preintegrations between consecutive keyframes
      *  - [knownGravityWorld]: optional known gravity vector g_W in the visual world frame
-     *    (allows solving even with N = 3 keyframes; if null, jointly solves for g_W in R^3 requiring N >= 4).
+     *    (allows solving even with N = 3 keyframes; if null, jointly solves for g_W in R^3 requiring N >= 4)
+     *  - [leverArmBodyToCam]: optional metric camera-to-IMU offset p_{BC} in meters expressed in body frame
+     *    (such that p_{WC_k} = p_{WB_k} + R_{WB_k} * p_{BC}; defaults to zero for collocated sensors).
      *
      * Solves the linear least-squares system A * x = b for velocities v_0..v_{N-2}, (optional g_W), and scale s
      * via direct Householder QR (without forming normal equations A^T A).
@@ -403,7 +557,8 @@ object VisualInertial {
         bodyRotationsWorld: List<SO3>,
         unitlessPositionsWorld: List<Vec3>,
         preintegrations: List<ImuPreintegration>,
-        knownGravityWorld: Vec3? = null
+        knownGravityWorld: Vec3? = null,
+        leverArmBodyToCam: Vec3 = Vec3.ZERO
     ): VioScaleInitResult? {
         val nFrames = bodyRotationsWorld.size
         val nInt = preintegrations.size
@@ -428,12 +583,15 @@ object VisualInertial {
             val dt = pre.dtTotal
             if (dt <= 1e-4) return null
             val rk = bodyRotationsWorld[k]
+            val rk1 = bodyRotationsWorld[k + 1]
             val dpBar = unitlessPositionsWorld[k + 1] - unitlessPositionsWorld[k]
+            // p_{WB_k} = s * p_bar_k - R_{WB_k} * p_{BC} => moving lever arm to RHS adds +(R_{WB_{k+1}} - R_{WB_k}) * p_{BC}
+            val leverShift = (rk1 * leverArmBodyToCam) - (rk * leverArmBodyToCam)
             // Moving -0.5*dt^2 * g_W from LHS to RHS adds +0.5*dt^2 * g_W when gravity is known
-            val rhsP = rk * pre.deltaP + (knownGravityWorld?.times(0.5 * dt * dt) ?: Vec3.ZERO)
+            val rhsP = rk * pre.deltaP + leverShift + (knownGravityWorld?.times(0.5 * dt * dt) ?: Vec3.ZERO)
 
             // Position equation (3 rows):
-            //   -dt * v_k - 0.5*dt^2 * g_W + dpBar * s = R_k * deltaP
+            //   -dt * v_k - 0.5*dt^2 * g_W + dpBar * s = R_k * deltaP + (R_{k+1} - R_k) * p_{BC}
             for (axis in 0 until 3) {
                 val row = DoubleArray(nVars)
                 row[3 * k + axis] = -dt

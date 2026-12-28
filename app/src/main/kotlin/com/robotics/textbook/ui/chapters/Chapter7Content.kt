@@ -160,7 +160,7 @@ Using the cross-product trick \(\tilde{\mathbf{x}}_i' \times (H\tilde{\mathbf{x}
             title = "Why Raw DLT Fails Without Hartley (1997) Normalization",
             body = """Look at the entries inside one DLT row when coordinates are raw image pixels (\(x' \approx 1000\)): the matrix mixes \(O(1)\) entries (`-1`) with \(O(10^6)\) entries (`x'x`)! That forces raw DLT to have massive condition numbers, making it hyper-sensitive to 1-pixel corner jitter.
 
-**Hartley Isotropic Normalization** translates each point set to mean \((0,0)\) and scales it to mean radius \(\sqrt{2}\) via \(T_{\text{src}}, T_{\text{dst}}\), solves \(\tilde{A}\tilde{\mathbf{h}} = \mathbf{0}\) via direct thin SVD in clean \(O(1)\) coordinates, and transforms back: \(H = T_{\text{dst}}^{-1}\tilde{H}T_{\text{src}}\). Condition number drops by **4–5 orders of magnitude** instantly!"""
+**Hartley Isotropic Normalization** (Hartley 1997; Hartley & Zisserman 2004, Ch. 4) translates each point set to mean \((0,0)\) and scales it to mean radius \(\sqrt{2}\) via \(T_{\text{src}}, T_{\text{dst}}\), solves \(\tilde{A}\tilde{\mathbf{h}} = \mathbf{0}\) via direct thin SVD in clean \(O(1)\) coordinates, and transforms back: \(H = T_{\text{dst}}^{-1}\tilde{H}T_{\text{src}}\). Condition number drops by **4–5 orders of magnitude** instantly!"""
         ),
         TextbookBlock.LabCheckpoint(
             title = "Drag 4 Corners, Watch Vanishing Lines, Cross-Ratio & Hartley Conditioning",
